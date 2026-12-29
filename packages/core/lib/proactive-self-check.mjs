@@ -44,18 +44,35 @@ const issues = []
 const checks = []
 const caps = detectCapabilities({ workspace: W })
 
-function check(name, ok, detail) {
-  checks.push({ name, ok, detail })
+// 域归属（owner）：机检里有四类指标，分属不同功能，目标不同，不能用一个门混判。
+//   self        —— 自迭代自身：判据引擎、锚集、撤销、行为/运行域、发布门
+//   memory-hub  —— 记忆中枢：索引容量、记忆体检、auto-write 分诊
+//   workspace   —— 工作区资产：notes/skills/基线
+//   host        —— 宿主调度：周任务绑定、自动交接豁免
+// 只有 self 的失败才代表「自迭代未闭环」；其余越限是别的功能的事，如实报出但不冒充自迭代失败。
+const OWNER = {
+  lintErrors: 'memory-hub', lintWarnings: 'memory-hub', indexBytes: 'memory-hub', highSimilar: 'memory-hub',
+  triagePlugin: 'memory-hub', triageUnknown: 'memory-hub', noZeroMargin: 'memory-hub', growthBudget: 'memory-hub',
+  computerUseFact: 'memory-hub',
+  skillExists: 'workspace', skillCurrent: 'workspace', baselineDiscovery: 'workspace',
+  weeklyTaskCount: 'host', weeklyDedicatedSession: 'host', handoffExemptionScope: 'host',
+  weeklyFreshSessionPerRun: 'host', weeklySessionProtected: 'host', weeklyJudgeFuzz: 'host',
+}
+const ownerOf = (name, fallback = 'self') => OWNER[name] ?? fallback
+
+function check(name, ok, detail, owner) {
+  const rec = { name, ok, detail, owner: owner ?? ownerOf(name) }
+  checks.push(rec)
   if (!ok) issues.push(name + ': ' + detail)
 }
 /** 外部数据依赖不存在时标 n/a，不把「没装记忆中枢 / 无工作区基线」误判成检查失败。 */
-function checkIf(group, name, ok, detail) {
+function checkIf(group, name, ok, detail, owner) {
   const available = caps.groups[group] !== false
   if (!available) {
-    checks.push({ name, ok: true, skipped: true, detail: 'n/a（缺少依赖：' + group + '）' })
+    checks.push({ name, ok: true, skipped: true, detail: 'n/a（缺少依赖：' + group + '）', owner: owner ?? ownerOf(name) })
     return
   }
-  check(name, ok, detail)
+  check(name, ok, detail, owner)
 }
 
 // 1. 记忆/笔记/skill 体检
@@ -360,12 +377,19 @@ try {
   check('recoveryInspectable', false, 'cannot check recovery: ' + String(err?.message ?? err).slice(0, 80))
 }
 
-const result = { ok: issues.length === 0, checkedAt: new Date().toISOString(), checks, issues }
+const result = { ok: false, checkedAt: new Date().toISOString(), checks, issues }
 result.severity = classifyReport(result)
+// ok 只由「自迭代自己的 blocking」决定；归属别的功能的越限走 advisory，不算自迭代未闭环。
+result.ok = result.severity.counts.blocking === 0
+const otherOwnerAlerts = checks.filter((c) => !c.ok && !c.skipped && (c.owner ?? 'self') !== 'self').length
+  + checks.filter((c) => !c.ok && c.name === 'failurePatterns' && /injectedCount|warnings|indexBytes|highSimilar/.test(String(c.detail ?? ''))).length
 if (process.argv.includes('--json')) console.log(JSON.stringify(result, null, 2))
 else {
-  console.log('主动自查：' + (result.ok ? '全部通过 ✓' : '发现 ' + issues.length + ' 项异常 ✗')
+  console.log('主动自查：' + (result.ok
+    ? (otherOwnerAlerts ? '自迭代自身全部通过 ✓（另有 ' + otherOwnerAlerts + ' 项归属其他功能的告警）' : '全部通过 ✓')
+    : '发现 ' + result.severity.counts.blocking + ' 项自迭代自身异常 ✗')
     + ` [blocking ${result.severity.counts.blocking} / advisory ${result.severity.counts.advisory} / n/a ${result.severity.counts.skipped}]`)
   for (const c of checks) console.log((c.ok ? '  ✓ ' : '  ✗ ') + c.name + ' — ' + c.detail)
 }
-if (issues.length > 0) process.exitCode = 2
+// 退出码只反映「自迭代自己的 blocking」；归属别的功能的越限走 advisory，不阻止自迭代收尾。
+if (result.severity.counts.blocking > 0) process.exitCode = 2

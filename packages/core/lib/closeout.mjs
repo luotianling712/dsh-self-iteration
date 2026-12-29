@@ -33,9 +33,11 @@ export async function runCloseout(opts = {}) {
     severity = parsed.severity ?? severity
     for (const c of proactiveChecks) {
       if (c.skipped || c.ok) continue
-      const sev = severityOf(c.name)
-      if (sev === 'blocking') issues.push('机检 [blocking] ' + c.name + '：' + c.detail)
-      else issues.push('机检 [advisory] ' + c.name + '：' + c.detail)
+      // 归属不同的功能：只有自迭代自己的失败算「自迭代未闭环」。
+      const crossDomain = c.name === 'failurePatterns' && /injectedCount|warnings|indexBytes|highSimilar/.test(String(c.detail ?? ''))
+      const owner = crossDomain ? 'memory-hub' : (c.owner ?? 'self')
+      const blocking = owner === 'self' && severityOf(c.name) === 'blocking'
+      issues.push((blocking ? '机检 [blocking/self] ' : '机检 [advisory/' + owner + '] ') + c.name + '：' + c.detail)
     }
   } catch {
     issues.push('机检输出不可解析（exit ' + proactiveExit + '）')

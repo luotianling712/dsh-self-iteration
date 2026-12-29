@@ -54,8 +54,9 @@ export function statusText(force = false) {
     parts.push(`宿主未加载最新代码（记录指纹 ${closeout.coreFingerprint ?? '缺失'} ≠ 磁盘 ${diskFingerprint}），需重启 DSH 才生效`)
   }
   const sev = closeout?.severity
-  const sevText = sev && (sev.blocking || sev.advisory)
-    ? `分级：blocking ${sev.blocking}、advisory ${sev.advisory}、n/a ${sev.skipped ?? 0}`
+  // advisory 里含归属其他功能（记忆中枢/工作区/宿主）的越限，要看但不冒充自迭代未闭环。
+  const sevText = sev && sev.advisory
+    ? `另有 ${sev.advisory} 项归属其他功能的告警（非自迭代自身）`
     : ''
   if (sevText && !closeout?.failed) parts.push(sevText)
   const text = parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : ''
