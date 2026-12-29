@@ -72,7 +72,7 @@ export function apply(ctx, config = {}) {
     child.stdout?.on('data', (d) => { tail = (tail + d.toString()).slice(-1500) })
     child.on('close', (code) => {
       let corr = { added: 0, open: 0 }
-      try { corr = record({ ledger: join(dir, 'corrections.jsonl') }) } catch {}
+      try { corr = record({ ledger: join(dir, 'corrections.jsonl'), sessionId: session?.id }) } catch {}
       const rec = {
         at: Date.now(),
         cwd,

@@ -38,7 +38,7 @@ export function findSessionLogs(arg, env = process.env) {
       if (existsSync(p)) out.push(p)
     }
   }
-  return out.slice(-1)
+  return out
 }
 
 const CORRECTION_CUES = [
@@ -113,9 +113,11 @@ export function closeEntry(seq, mechanism, note = '', ledger = LEDGER) {
   return { ok: true, seq: target.seq, mechanism }
 }
 
-export function record({ logPath, ledger = LEDGER } = {}) {
+export function record({ logPath, ledger = LEDGER, sessionId } = {}) {
   const rows = readLedger(ledger)
-  const items = userTexts(findSessionLogs(logPath))
+  const all = findSessionLogs(logPath)
+  const logs = sessionId ? all.filter((p) => p.includes(sessionId)) : all.slice(-1)
+  const items = userTexts(logs)
   const hits = detect(items)
   let added = 0
   for (const h of hits) {
