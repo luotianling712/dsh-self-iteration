@@ -21,10 +21,9 @@ import { CASES } from './probe-selftest.mjs'
 import { allCriteria, compileSpec } from './criteria-dsl.mjs'
 
 const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
-const DIR = join(WORKSPACE, 'logs', 'anchors')
+import { ANCHOR_DIR as DIR, REGISTRY_PATH as REGISTRY } from './data-dir.mjs'
 const ANCHORS = join(DIR, 'probe-anchors.jsonl')
 const MANIFEST = join(DIR, 'manifest.json')
-const REGISTRY = join(WORKSPACE, 'tools', 'criteria-registry.json')
 const AUDIT = join(DIR, 'audit.jsonl')
 const RESUME = join(DIR, 'registration-resume.json')
 const STOP = join(DIR, 'stop-line.json')

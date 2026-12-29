@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { CHECK_CLASS, CATEGORIES } from './check-registry.mjs'
 import { LIMITS, LIMIT_KIND } from './hub-limits.mjs'
 import { LIMIT_STEMS, PATTERNS } from './failure-pattern-probes.mjs'
+import { REGISTRY_PATH } from './data-dir.mjs'
 import { MECHANISM_TOUCHES, NON_MECHANISM_TOUCHES, TOUCH_PROBES } from './invariant-coverage.mjs'
 import { compileSpec } from './criteria-dsl.mjs'
 
@@ -22,7 +23,7 @@ const SELF_CHECK = join(WORKSPACE, 'tools', 'proactive-self-check.mjs')
 // 判定函数里返回的检查项（name: '...'）也是自检项，必须纳入分类校验；否则动态判定项会绕过元规则。
 const JUDGE_MODULE = join(WORKSPACE, 'tools', 'weekly-invariant.mjs')
 const TEMPLATE = join(WORKSPACE, 'logs', 'baseline', 'invariants-template.json')
-const CRITERIA_REGISTRY = join(WORKSPACE, 'tools', 'criteria-registry.json')
+const CRITERIA_REGISTRY = REGISTRY_PATH
 const KIND_VALUES = new Set(['absolute', 'delta', 'ratio', 'baseline'])
 
 function readText(path) {
