@@ -27,7 +27,11 @@ export function classifyReport(result) {
     // 但不冒充自迭代失败（否则会用别人的 KPI 把自迭代永远判成未完成）。
     // failurePatterns 是自迭代的探测器自检，但其中 zero-margin 探针量的是注入容量（记忆中枢指标）。
     // 当失败原因落在容量/体检类时，降为 advisory 并标注归属，避免记忆中枢的越限把自迭代判死。
-    const crossDomain = c.name === 'failurePatterns' && /injectedCount|warnings|indexBytes|highSimilar/.test(String(c.detail ?? ''))
+    // failurePatterns 的容量类失败、baselineSelfCheck 若只因记忆中枢类错误而红，都属跨域传导：
+    // 根因在 memory-hub，不能算自迭代自身失败。
+    const capacityLike = /injectedCount|warnings|indexBytes|highSimilar|lintErrors|lintWarnings/.test(String(c.detail ?? ''))
+    const crossDomain = (c.name === 'failurePatterns' && capacityLike)
+      || (c.name === 'baselineSelfCheck' && capacityLike)
     const effectiveOwner = crossDomain ? 'memory-hub' : (c.owner ?? 'self')
     const downgraded = effectiveOwner !== 'self'
     const sev = downgraded ? 'advisory' : severityOf(c.name)

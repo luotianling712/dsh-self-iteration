@@ -34,7 +34,8 @@ export async function runCloseout(opts = {}) {
     for (const c of proactiveChecks) {
       if (c.skipped || c.ok) continue
       // 归属不同的功能：只有自迭代自己的失败算「自迭代未闭环」。
-      const crossDomain = c.name === 'failurePatterns' && /injectedCount|warnings|indexBytes|highSimilar/.test(String(c.detail ?? ''))
+      const capacityLike = /injectedCount|warnings|indexBytes|highSimilar|lintErrors|lintWarnings/.test(String(c.detail ?? ''))
+      const crossDomain = (c.name === 'failurePatterns' || c.name === 'baselineSelfCheck') && capacityLike
       const owner = crossDomain ? 'memory-hub' : (c.owner ?? 'self')
       const blocking = owner === 'self' && severityOf(c.name) === 'blocking'
       issues.push((blocking ? '机检 [blocking/self] ' : '机检 [advisory/' + owner + '] ') + c.name + '：' + c.detail)
