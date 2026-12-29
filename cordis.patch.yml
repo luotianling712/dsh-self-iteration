@@ -1,0 +1,6 @@
+# dsh-self-iteration 组合包的配置层。
+# 一个插件包同时提供：判据引擎（core，私有库）+ 自迭代宿主（host）。
+# config 省略时走插件 schema 默认值；用户可在 profile patch 里按 id 整表覆盖。
+- insert:
+    - id: self-iteration
+      name: dsh-self-iteration

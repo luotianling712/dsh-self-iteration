@@ -1,0 +1,29 @@
+{
+  "name": "dsh-self-iteration-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Criteria DSL, anchor gate, registry, probes and corrections ledger for dsh-self-iteration. Not a DSH plugin row.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./criteria-dsl": "./lib/criteria-dsl.mjs",
+    "./anchor-gate": "./lib/anchor-gate.mjs",
+    "./registry": "./lib/registry-meta.mjs",
+    "./probes": "./lib/failure-pattern-probes.mjs",
+    "./limits": "./lib/hub-limits.mjs",
+    "./metrics": "./lib/hub-metrics.mjs",
+    "./corrections": "./lib/corrections.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "package.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  }
+}

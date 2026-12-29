@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tgz
+.coverage/
+# 运行期状态（不进入版本库）
+logs/
+*.log
+.DS_Store

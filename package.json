@@ -1,0 +1,36 @@
+{
+  "name": "dsh-self-iteration",
+  "version": "0.1.0",
+  "description": "Self-iteration runtime for DeepSeek Harness: criteria engine, anchor gate, corrections ledger, and a Cordis host that runs closeout checks on session events.",
+  "type": "module",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "check:invariants": "node tools/check-repo-invariants.mjs",
+    "pack:all": "node tools/pack-packages.mjs"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "packages/core",
+    "packages/host",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.2 <5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  }
+}
