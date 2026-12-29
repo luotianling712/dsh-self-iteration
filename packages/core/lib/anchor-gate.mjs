@@ -218,6 +218,41 @@ export function rollbackEntry(id) {
   return { ok: true, version: next.version, removed: id, remaining: next.entries.length }
 }
 
+/** 判据失效（sunset）：标记 retired，不删除；allCriteria 会过滤掉 retired 条目。 */
+export function retire(id, reason = '') {
+  const reg = existsSync(REGISTRY) ? JSON.parse(readFileSync(REGISTRY, 'utf8')) : { version: 0, entries: [] }
+  const e = reg.entries?.find((x) => x.spec?.id === id)
+  if (!e) return { ok: false, problems: ['注册表里没有该判据：' + id] }
+  if (e.status === 'retired') return { ok: true, id, already: true }
+  ensureDir()
+  writeFileSync(join(DIR, 'criteria-registry-v' + reg.version + '.json'), JSON.stringify(reg, null, 2), 'utf8')
+  e.status = 'retired'
+  e.retiredAt = new Date().toISOString()
+  e.retiredReason = reason
+  const next = { ...reg, version: (reg.version ?? 0) + 1, updatedAt: new Date().toISOString() }
+  writeFileSync(REGISTRY, JSON.stringify(next, null, 2), 'utf8')
+  writeFileSync(join(DIR, 'retire.jsonl'), JSON.stringify({ at: Date.now(), id, reason }) + '\n', { flag: 'a' })
+  return { ok: true, version: next.version, retired: id }
+}
+
+/** 误判台账：同一条判据连续 2 次 false-positive 自动失效。 */
+export function recordMisjudgment(id, kind = 'false-positive', note = '') {
+  const f = join(DIR, 'misjudgments.jsonl')
+  writeFileSync(f, JSON.stringify({ at: Date.now(), id, kind, note }) + '\n', { flag: 'a' })
+  let count = 0
+  try {
+    for (const line of readFileSync(f, 'utf8').split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const r = JSON.parse(line)
+        if (r.id === id && r.kind === 'false-positive') count++
+      } catch {}
+    }
+  } catch {}
+  if (count >= 2) return { ...retire(id, '连续 2 次误判自动失效'), falsePositiveCount: count }
+  return { ok: true, id, kind, falsePositiveCount: count }
+}
+
 /** 全量审核：锚期望 vs 全部判据 AND。 */
 export function auditAnchors() {
   const intact = anchorIntact()
@@ -267,6 +302,10 @@ function main() {
     out = { action: 'rollback', ...rollback(Number(val('--rollback'))) }
   } else if (args.includes('--rollback-entry')) {
     out = { action: 'rollback-entry', ...rollbackEntry(val('--rollback-entry')) }
+  } else if (args.includes('--retire')) {
+    out = { action: 'retire', ...retire(val('--retire'), val('--reason') ?? '') }
+  } else if (args.includes('--misjudge')) {
+    out = { action: 'misjudge', ...recordMisjudgment(val('--misjudge'), val('--kind') ?? 'false-positive', val('--note') ?? '') }
   } else {
     console.error('用法：--freeze | --audit | --show | --verify <spec> [--red <samples>] | --register <spec> --red <samples> | --rollback <version>')
     process.exit(1)

@@ -10,7 +10,8 @@ import { PATTERNS } from './failure-pattern-probes.mjs'
 import { LIMITS } from './hub-limits.mjs'
 
 const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
-const REGISTRY = join(WORKSPACE, 'tools', 'criteria-registry.json')
+import { REGISTRY_PATH } from './data-dir.mjs'
+const REGISTRY = REGISTRY_PATH
 
 // 联合条件求值：条件对象 { path, present?, equals?, matches?, minLen?, maxLen? }；字符串等价于「字段存在」。
 // 单个条件的判定是纯函数，便于跨字段（joint-forbid）与未来模板复用。
@@ -296,7 +297,7 @@ export function loadRegistry(file = REGISTRY) {
 export function allCriteria(file = REGISTRY) {
   const builtin = PATTERNS.map((p) => ({ ...p, source: 'builtin' }))
   const reg = loadRegistry(file)
-  const extra = reg.entries.map((e) => {
+  const extra = reg.entries.filter((e) => e.status !== 'retired').map((e) => {
     const c = compileSpec(e.spec)
     return { ...c, registeredAt: e.registeredAt ?? null, evidence: e.evidence ?? null }
   })
