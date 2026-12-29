@@ -1,0 +1,10 @@
+{
+  "source": "独立固定正反样例（与自建锚集分离，作为第二意见）",
+  "version": 1,
+  "cases": [
+    { "id": "ext-title-control-red", "probe": "title-control-chars", "expectPass": false, "ctx": { "offline": true, "entry": { "record": { "title": "bad\tcontrol" } } } },
+    { "id": "ext-title-normal-green", "probe": "title-control-chars", "expectPass": true, "ctx": { "offline": true, "entry": { "record": { "title": "周度记忆巡检" } } } },
+    { "id": "ext-created-future-red", "probe": "task-created-not-future", "expectPass": false, "ctx": { "offline": true, "entry": { "record": { "title": "每周自巡检记忆中枢", "createdAt": "2999-01-01T00:00:00.000Z" } } } },
+    { "id": "ext-created-past-green", "probe": "task-created-not-future", "expectPass": true, "ctx": { "offline": true, "entry": { "record": { "title": "每周自巡检记忆中枢", "createdAt": "2026-12-26T15:39:53.319Z" } } } }
+  ]
+}

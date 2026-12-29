@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { LIMITS, LIMIT_KIND, ZERO_MARGIN_RATIO } from './hub-limits.mjs'
-import { AUDIT, MEMDIR, WORKSPACE, collectLogs, readJsonl, runLint, runTriage } from './hub-metrics.mjs'
+import { AUDIT, CORE_LIB, HANDOFF_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './hub-metrics.mjs'
 import { inputSpace } from './schedule-space.mjs'
 
 const HOME = homedir()
@@ -18,10 +18,8 @@ const STORAGES = join(HOME, '.dsh', 'storages')
 const SCHED = join(STORAGES, 'schedule.json')
 const SESSIONS = join(HOME, '.dsh', 'sessions')
 const BASELINE_DIR = join(WORKSPACE, 'logs', 'baseline')
-const TOOLS_DIR = join(WORKSPACE, 'tools')
-const HANDOFF_SRC = join(WORKSPACE, 'projects', 'dsh-memory-hub', 'packages', 'auto-handoff', 'lib', 'auto-handoff-host.js')
-const GATE_SCRIPT = join(TOOLS_DIR, 'hub-baseline-check.mjs')
-const MATRIX_SCRIPT = join(TOOLS_DIR, 'invariant-matrix.mjs')
+const GATE_SCRIPT = join(CORE_LIB, 'hub-baseline-check.mjs')
+const MATRIX_SCRIPT = join(CORE_LIB, 'invariant-matrix.mjs')
 
 // ---------- 公共读数 ----------
 function safeRead(file) {
@@ -76,11 +74,13 @@ function probeZeroMargin(ctx = {}) {
   const audit = ctx.audit ?? (offline ? [] : readJsonl(AUDIT))
   const logs = ctx.logs ?? (offline ? {} : collectLogs())
   const triage = ctx.triage ?? (offline ? {} : runTriage())
+  const live = ctx.live ?? (offline ? {} : liveInjection())
   // 阈值敏感性：容许注入另一组上限（一半/两倍），验证余量判据随门限变化仍是单调的。
   const limits = ctx.limits ?? LIMITS
   const measured = ctx.measure ?? {
     indexBytes: lint.indexBytes,
-    injectedCount: audit.at(-1)?.injected?.length ?? null,
+    // 注入条目一律取当前真实索引；审计快照是会话级定格值，治理后不会刷新。
+    injectedCount: live.injectedCount ?? audit.at(-1)?.injected?.length ?? null,
     warnings: lint.lintWarnings,
     highSimilar: lint.highSimilar,
     promptChars: logs.promptCharsLast20Median,

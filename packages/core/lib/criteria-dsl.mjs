@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { PATTERNS } from './failure-pattern-probes.mjs'
 import { LIMITS } from './hub-limits.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 import { REGISTRY_PATH } from './data-dir.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 const REGISTRY = REGISTRY_PATH
 
 // 联合条件求值：条件对象 { path, present?, equals?, matches?, minLen?, maxLen? }；字符串等价于「字段存在」。

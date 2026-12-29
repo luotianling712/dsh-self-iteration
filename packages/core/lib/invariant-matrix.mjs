@@ -8,8 +8,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { inputSpace } from './schedule-space.mjs'
 import { judgeWeekly, WEEKLY_TITLE } from './weekly-invariant.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 
 const W = WORKSPACE
 const HOME = homedir()

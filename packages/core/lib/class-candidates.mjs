@@ -21,15 +21,15 @@
 //   node tools/class-candidates.mjs                 # 校验队列格式，列出待闸门候选
 //   node tools/class-candidates.mjs --gate <id>     # 只验某条候选能否 adopted
 //   node tools/class-candidates.mjs --json
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CATEGORIES } from './check-registry.mjs'
 import { PATTERNS } from './failure-pattern-probes.mjs'
 import { allCriteria } from './criteria-dsl.mjs'
+import { CORE_LIB, WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
-const SELFTEST = join(WORKSPACE, 'tools', 'probe-selftest.mjs')
+const SELFTEST = join(CORE_LIB, 'probe-selftest.mjs')
 const STATUSES = new Set(['proposed', 'judged', 'adopted', 'rejected'])
 const REQUIRED = ['id', 'proposedAt', 'source', 'phenomenon', 'classHypothesis', 'minimalRepro', 'draftInvariant', 'redSamples', 'greenSamples', 'status']
 
@@ -42,15 +42,24 @@ export function readQueue(file = QUEUE) {
   return { rows, raw }
 }
 
-/** 探测器在合成回验里的正反样本数量。adopted 必须有区分度，否则等于没加判据。 */
+/** 探测器在合成回验里的正反样本数量（基础七类 + 注册判据，两处都算）。adopted 必须有区分度，否则等于没加判据。 */
 function selftestCoverage(file = SELFTEST) {
-  const src = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const dir = existsSync(file) ? file : join(CORE_LIB, 'probe-selftest.mjs')
+  const src = existsSync(dir) ? readFileSync(dir, 'utf8') : ''
+  const files = [src]
+  try {
+    for (const f of readdirSync(join(WORKSPACE, 'tools')).filter((x) => x.includes('selftest') && x.endsWith('.mjs'))) {
+      files.push(readFileSync(join(WORKSPACE, 'tools', f), 'utf8'))
+    }
+  } catch {}
   const map = new Map()
-  for (const m of src.matchAll(/probe: '([A-Za-z0-9_-]+)', expectPass: (true|false)/g)) {
-    const entry = map.get(m[1]) ?? { red: 0, green: 0 }
-    if (m[2] === 'false') entry.red += 1
-    else entry.green += 1
-    map.set(m[1], entry)
+  for (const text of files) {
+    for (const m of text.matchAll(/probe: '([A-Za-z0-9_-]+)', expectPass: (true|false)/g)) {
+      const entry = map.get(m[1]) ?? { red: 0, green: 0 }
+      if (m[2] === 'false') entry.red += 1
+      else entry.green += 1
+      map.set(m[1], entry)
+    }
   }
   return map
 }

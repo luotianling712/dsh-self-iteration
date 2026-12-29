@@ -34,7 +34,8 @@
     "packages/core",
     "packages/host",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.2 <5.0.0"

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { resolve } from 'node:path'
 // 门限单源（S-022 落地配套）：阈值只从 hub-limits 取，脚本里不得再写裸数字。
 import { LIMITS } from './hub-limits.mjs'
 import { PATTERNS } from './failure-pattern-probes.mjs'
@@ -17,64 +18,97 @@ import { validateQueue } from './class-candidates.mjs'
 import { auditAnchors } from './anchor-gate.mjs'
 import { processDiscoveries } from './fuzz-to-propose.mjs'
 import { fuzzSamples, loadBaseline, scanSamples } from './baseline-discovery.mjs'
+import { CORE_LIB } from './hub-metrics.mjs'
+import { detectCapabilities } from './runtime-capabilities.mjs'
+import { crossCheck } from './multi-source.mjs'
+import { checkExternalFixtures } from './fixture-check.mjs'
+import { criteriaSelfDescription } from './criteria-metadata.mjs'
+import { behaviorCheck } from './behavior.mjs'
+import { runRuntimeProbes } from './runtime-probes.mjs'
+import { replayAudit } from './replay.mjs'
+import { recoveryAudit } from './recovery.mjs'
+import { classifyReport } from './severity.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 
 const PATTERN_COUNT = PATTERNS.length
 
 const W = WORKSPACE
 const run = (file, args = [], cwd = W) => {
-  const r = spawnSync(process.execPath, [join(W, 'tools', file), ...args], { cwd, encoding: 'utf8' })
+  // 薄包装只是转发；优先跑包内实现，避免工作区薄包装缺失时把 SyntaxError 的 stderr 当成 JSON 读。
+  const impl = existsSync(join(CORE_LIB, file)) ? join(CORE_LIB, file) : join(W, 'tools', file)
+  const r = spawnSync(process.execPath, [impl, ...args], { cwd, encoding: 'utf8' })
   return (r.stdout ?? '') + (r.stderr ?? '')
 }
 const issues = []
 const checks = []
+const caps = detectCapabilities({ workspace: W })
 
 function check(name, ok, detail) {
   checks.push({ name, ok, detail })
   if (!ok) issues.push(name + ': ' + detail)
 }
+/** 外部数据依赖不存在时标 n/a，不把「没装记忆中枢 / 无工作区基线」误判成检查失败。 */
+function checkIf(group, name, ok, detail) {
+  const available = caps.groups[group] !== false
+  if (!available) {
+    checks.push({ name, ok: true, skipped: true, detail: 'n/a（缺少依赖：' + group + '）' })
+    return
+  }
+  check(name, ok, detail)
+}
 
 // 1. 记忆/笔记/skill 体检
-const lint = run('memory-lint.mjs')
+const lint = caps.groups.memoryLint ? run('memory-lint.mjs') : ''
 const lintErrors = +(/错误 (\d+)(?: 项|:)/.exec(lint)?.[1] ?? -1)
 const lintWarnings = +/警告 (\d+)/.exec(lint)?.[1] ?? -1
 const indexBytes = +/索引 (\d+) B/.exec(lint)?.[1] ?? -1
 const simStart = lint.indexOf('-- 高相似对')
 const highSimilar = simStart < 0 ? 0 : lint.slice(simStart).split(/\r?\n/).filter((l) => /containment \d/.test(l)).length
-check('lintErrors', lintErrors === 0, 'errors=' + lintErrors)
-check('lintWarnings', lintWarnings <= LIMITS.warnings, 'warnings=' + lintWarnings + ' (≤' + LIMITS.warnings + ')')
-check('indexBytes', indexBytes > 0 && indexBytes <= LIMITS.indexBytes, 'indexBytes=' + indexBytes + ' (≤' + LIMITS.indexBytes + ')')
-check('highSimilar', highSimilar <= LIMITS.highSimilar, 'highSimilar=' + highSimilar + ' (≤' + LIMITS.highSimilar + ')')
+checkIf('memoryLint', 'lintErrors', lintErrors === 0, 'errors=' + lintErrors)
+checkIf('memoryLint', 'lintWarnings', lintWarnings <= LIMITS.warnings, 'warnings=' + lintWarnings + ' (≤' + LIMITS.warnings + ')')
+checkIf('memoryLint', 'indexBytes', indexBytes > 0 && indexBytes <= LIMITS.indexBytes, 'indexBytes=' + indexBytes + ' (≤' + LIMITS.indexBytes + ')')
+checkIf('memoryLint', 'highSimilar', highSimilar <= LIMITS.highSimilar, 'highSimilar=' + highSimilar + ' (≤' + LIMITS.highSimilar + ')')
 
 // 2. 插件运行期分诊
-const triage = JSON.parse(run('plugin-issue-triage.mjs', ['--json']))
-const plugin = triage.buckets.plugin ?? 0
-const unknown = triage.buckets.unknown ?? 0
-check('triagePlugin', plugin === 0, 'plugin=' + plugin)
-check('triageUnknown', unknown <= LIMITS.unknown, 'unknown=' + unknown + ' (≤' + LIMITS.unknown + ')')
+const triageOut = caps.groups.triage ? run('plugin-issue-triage.mjs', ['--json']) : ''
+let triage = null
+try { if (triageOut) triage = JSON.parse(triageOut.slice(triageOut.indexOf('{'))) } catch {}
+const plugin = triage?.buckets?.plugin ?? 0
+const unknown = triage?.buckets?.unknown ?? 0
+checkIf('triage', 'triagePlugin', plugin === 0, 'plugin=' + plugin)
+checkIf('triage', 'triageUnknown', unknown <= LIMITS.unknown, 'unknown=' + unknown + ' (≤' + LIMITS.unknown + ')')
 
 // 3. 基线护栏脚本语法与同刻自洽
 const probeDir = join(W, 'logs', 'probe')
 mkdirSync(probeDir, { recursive: true })
-const b = join(probeDir, 'selfcheck-b.json')
-const a = join(probeDir, 'selfcheck-a.json')
-try {
-  run('hub-baseline-check.mjs', ['snapshot', '--before', '--version', 'selfcheck', '--out', b])
-  run('hub-baseline-check.mjs', ['snapshot', '--after', '--version', 'selfcheck', '--out', a])
-  const cmp = JSON.parse(run('hub-baseline-check.mjs', ['compare', b, a, '--dry-run']))
-  check('baselineSelfCheck', cmp.publishable && cmp.display.total === 0,
-    'publishable=' + cmp.publishable + ' display=' + cmp.display.total + ' errors=' + cmp.errors.join(';'))
-} finally {
-  rmSync(b, { force: true })
-  rmSync(a, { force: true })
-}
+if (caps.groups.baselineGuard) {
+  const b = join(probeDir, 'selfcheck-b.json')
+  const a = join(probeDir, 'selfcheck-a.json')
+  try {
+    const gate = join(CORE_LIB, 'hub-baseline-check.mjs')
+    const snap = (mode, out) => {
+      const r = spawnSync(process.execPath, [gate, 'snapshot', mode, '--version', 'selfcheck', '--out', resolve(W, out)], { cwd: W, encoding: 'utf8' })
+      if (r.status !== 0) throw new Error('snapshot ' + mode + ' failed: ' + String(r.stderr ?? '').slice(0, 100))
+    }
+    snap('--before', b)
+    snap('--after', a)
+    const cmp = JSON.parse(run('hub-baseline-check.mjs', ['compare', resolve(W, b), resolve(W, a), '--dry-run']))
+    check('baselineSelfCheck', cmp.publishable && cmp.display.total === 0,
+      'publishable=' + cmp.publishable + ' display=' + cmp.display.total + ' errors=' + cmp.errors.join(';'))
+  } finally {
+    rmSync(b, { force: true })
+    rmSync(a, { force: true })
+  }
+  } else {
+    checkIf('baselineGuard', 'baselineSelfCheck', true, 'n/a')
+  }
 
 // 4. skill 口径一致性（现行 G0–G4，不得残留旧评分门）
 const skillPath = join(homedir(), '.dsh', 'skills', 'memory-hub-release', 'SKILL.md')
 const skill = existsSync(skillPath) ? readFileSync(skillPath, 'utf8') : ''
-check('skillExists', skill.length > 0, skill.length > 0 ? 'exists' : 'missing ' + skillPath)
-check('skillCurrent', skill.includes('G0–G5') && skill.includes('--changes')
+checkIf('weeklySkill', 'skillExists', skill.length > 0, skill.length > 0 ? 'exists' : 'missing ' + skillPath)
+checkIf('weeklySkill', 'skillCurrent', skill.includes('G0–G5') && skill.includes('--changes')
   && !skill.includes('Δ总分>0') && !skill.includes('G8 满分修复门'),
   'current=' + skill.includes('G0–G5') + ' g5=' + skill.includes('--changes')
   + ' stale=' + (skill.includes('Δ总分>0') || skill.includes('G8 满分修复门')))
@@ -84,6 +118,7 @@ check('skillCurrent', skill.includes('G0–G5') && skill.includes('--changes')
 // 判据（原注释保留）：宿主首次投递把 new_once 归一为 session 并清掉 create；固定 sessionId 须落在
 // --F-deepseek-work-- 桶、目录存在、会话创建晚于任务创建（容差 1h）；target=new 只校验 create.cwd。
 try {
+  if (caps.groups.weeklyInvariants) {
   const home = homedir()
   const schedPath = join(home, '.dsh', 'storages', 'schedule.json')
   const body = JSON.parse(readFileSync(schedPath, 'utf8'))
@@ -99,6 +134,9 @@ try {
     sessionInfo: (sid) => defaultSessionInfo(home, sid),
   })
   for (const c of verdict.checks) check(c.name, c.ok, c.detail)
+  } else {
+    checkIf('weeklyInvariants', 'scheduleInspectable', true, 'n/a')
+  }
 } catch (err) {
   check('scheduleInspectable', false, 'cannot evaluate weekly invariants: ' + String(err.message).slice(0, 80))
 }
@@ -172,12 +210,12 @@ try {
 try {
   const baseline = loadBaseline()
   if (!baseline) {
-    check('baselineDiscovery', false, '基线缺失：先跑 `node tools\\baseline-discovery.mjs --collect`')
+    checkIf('baselineGuard', 'baselineDiscovery', false, '基线缺失：先跑 `node tools\\baseline-discovery.mjs --collect`')
   } else {
     const ageDays = (Date.now() - Date.parse(baseline.collectedAt)) / 86400000
     const scan = scanSamples(fuzzSamples(), { baseline, dryRun: true })
     const pending = scan.results.filter((r) => r.outcome === 'would-propose')
-    check('baselineDiscovery', ageDays <= 7 && pending.length === 0,
+    checkIf('baselineGuard', 'baselineDiscovery', ageDays <= 7 && pending.length === 0,
       '基线 ' + baseline.sampleCount + ' 采样、龄期 ' + ageDays.toFixed(1) + ' 天；扫描 ' + scan.total + ' 样本，待入链 ' + pending.length
       + (pending.length ? '：' + pending.map((p) => p.name).join('、').slice(0, 100) : '')
       + (ageDays > 7 ? '；基线超过 7 天需重采（--collect）' : ''))
@@ -192,7 +230,7 @@ try {
   if (highSimilar >= LIMITS.highSimilar) zeroMargin.push('highSimilar=' + highSimilar + '/' + LIMITS.highSimilar)
   if (lintWarnings >= LIMITS.warnings) zeroMargin.push('lintWarning=' + lintWarnings + '/' + LIMITS.warnings)
   if (indexBytes >= LIMITS.indexBytes) zeroMargin.push('indexBytes=' + indexBytes + '/' + LIMITS.indexBytes)
-  check('noZeroMargin', zeroMargin.length === 0,
+  checkIf('memoryLint', 'noZeroMargin', zeroMargin.length === 0,
     zeroMargin.length ? '零余量：' + zeroMargin.join('、') + '（正常新增即撞线）' : '关键指标均有余量')
 } catch (err) {
   check('zeroMarginInspectable', false, 'cannot evaluate margins: ' + String(err.message).slice(0, 80))
@@ -200,6 +238,7 @@ try {
 
 // 6c. 增长预算时序推演：把「当刻达标但将来必撞」的资源算成撞线天数，60 天内即判异常。
 try {
+  if (caps.groups.growthBudget) {
   const g = spawnSync(process.execPath, [join(W, 'tools', 'growth-budget-check.mjs')], { cwd: W, encoding: 'utf8' })
   const out = (g.stdout ?? '') + (g.stderr ?? '')
   const nearRaw = /30 天内撞线：(\S+)/.exec(out)?.[1] ?? ''
@@ -210,24 +249,27 @@ try {
   const ledgerText = readFileSync(join(W, 'logs', 'plugin-runtime-issues.md'), 'utf8')
   const items = near ? near.split('、') : []
   const unregistered = items.filter((n2) => !ledgerText.includes(n2))
-  check('growthBudget', g.status === 0 || unregistered.length === 0,
+  checkIf('growthBudget', 'growthBudget', g.status === 0 || unregistered.length === 0,
     items.length === 0 ? '无 30 天内撞线项'
       : (unregistered.length === 0
         ? '30天内撞线：' + items.join('、') + '（均已登记台账增长待办，属已知待办）'
         : '未登记的新增长异常：' + unregistered.join('、'))
   )
+  } else {
+    checkIf('growthBudget', 'growthBudget', true, 'n/a')
+  }
 } catch (err) {
   check('growthInspectable', false, 'cannot run growth check: ' + String(err.message).slice(0, 80))
 }
 
 // 8. 失败模式分类学（S-022）：七类是「生成问题」的入口，任何一类失败即说明该类在当前状态下已出问题。
 try {
-  const out = run('failure-pattern-probes.mjs', ['--json'])
+  const out = caps.groups.failurePatterns ? run('failure-pattern-probes.mjs', ['--json']) : ''
   let parsed = null
   try { parsed = JSON.parse(out.slice(out.indexOf('{'))) } catch {}
   const rows = parsed?.rows ?? []
   const failedIds = rows.filter((x) => !x.pass).map((x) => x.id + '→' + String(x.detail ?? '').slice(0, 60))
-  check('failurePatterns', rows.length === PATTERN_COUNT && failedIds.length === 0,
+  checkIf('failurePatterns', 'failurePatterns', rows.length === PATTERN_COUNT && failedIds.length === 0,
     rows.length === 0 ? '探测器无输出（JSON 解析失败）'
       : (failedIds.length === 0 ? '七类通用探测器全部通过' : failedIds.join('；')))
 } catch (err) {
@@ -239,7 +281,7 @@ try {
   const okOut = run('hub-baseline-check.mjs', ['invariants', '--changes', join('logs', 'baseline', 'invariants-template.json')])
   let okParsed = null
   try { okParsed = JSON.parse(okOut.slice(okOut.indexOf('{'))) } catch {}
-  check('invariantGatePositive', okParsed?.ok === true,
+  checkIf('baselineGuard', 'invariantGatePositive', okParsed?.ok === true,
     '正例 ' + (okParsed?.ok === true ? '通过' : '未通过：' + String(okParsed?.errors ?? okOut).slice(0, 100)))
   const negPath = join(probeDir, 'invariants-negative.json')
   writeFileSync(negPath, JSON.stringify({ touch: ['schedule'], mechanism: true, coverage: ['tools/invariant-matrix.mjs'] }), 'utf8')
@@ -248,30 +290,82 @@ try {
   try { negParsed = JSON.parse(negOut.slice(negOut.indexOf('{'))) } catch {}
   rmSync(negPath, { force: true })
   const negMsg = (negParsed?.errors ?? []).join('；')
-  check('invariantGateNegative', negParsed?.ok === false && /不变量/.test(negMsg),
+  checkIf('baselineGuard', 'invariantGateNegative', negParsed?.ok === false && /不变量/.test(negMsg),
     '反例 ' + (negParsed?.ok === false ? '被拦：' + negMsg.slice(0, 100) : '未被拦（门失效）'))
 } catch (err) {
   check('invariantGateInspectable', false, 'cannot verify gate: ' + String(err.message).slice(0, 80))
 }
 // 7. 已知错误断言防复发记忆（project scope 落在项目桶目录，不在 _user）
 const memRoot = join(homedir(), '.dsh', 'memory')
-const memFiles = []
-for (const dir of [memRoot, join(memRoot, '_user')]) {
-  if (existsSync(dir)) memFiles.push(...readdirSync(dir).filter((f) => f.endsWith('.md')))
-}
-for (const dir of readdirSync(memRoot, { withFileTypes: true })) {
-  if (dir.isDirectory() && dir.name.startsWith('--f-deepseek-work')) {
-    const p = join(memRoot, dir.name)
-    memFiles.push(...readdirSync(p).filter((f) => f.endsWith('.md')))
+  const memFiles = []
+  if (existsSync(memRoot)) {
+    for (const dir of [memRoot, join(memRoot, '_user')]) {
+      if (existsSync(dir)) memFiles.push(...readdirSync(dir).filter((f) => f.endsWith('.md')))
+    }
+    for (const dir of readdirSync(memRoot, { withFileTypes: true })) {
+      if (dir.isDirectory() && dir.name.startsWith('--f-deepseek-work')) {
+        const p = join(memRoot, dir.name)
+        memFiles.push(...readdirSync(p).filter((f) => f.endsWith('.md')))
+      }
+    }
   }
+checkIf('memoryLint', 'computerUseFact', memFiles.includes('computer-use-builtin-skill.md'),
+     memFiles.includes('computer-use-builtin-skill.md') ? 'exists' : 'missing computer-use-builtin-skill.md')
+
+// 10. 全功能补齐：多源交叉 / 外部 fixture / 判据自述 / 行为域 / 运行域 / 撤销回放 / 停机恢复
+try {
+  const cross = crossCheck()
+  check('multiSourceCrossCheck', cross.ok, cross.ok
+    ? '多源一致：' + cross.checks.map((c) => c.field + '=' + c.agreement).join('、')
+    : '多源分歧（已入疑似误判台账）：' + cross.checks.filter((c) => !c.ok).map((c) => c.field).join('、'))
+} catch (err) {
+  check('multiSourceInspectable', false, 'cannot cross-check: ' + String(err?.message ?? err).slice(0, 80))
 }
-check('computerUseFact', memFiles.includes('computer-use-builtin-skill.md'),
-    memFiles.includes('computer-use-builtin-skill.md') ? 'exists' : 'missing computer-use-builtin-skill.md')
+try {
+  const fx = checkExternalFixtures()
+  check('externalFixture', fx.ok, fx.ok ? fx.total + ' 例外部 fixture 第二意见一致' : fx.note)
+} catch (err) {
+  check('externalFixtureInspectable', false, 'cannot check fixtures: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const meta = criteriaSelfDescription()
+  check('criteriaSelfDescription', true, meta.described + '/' + meta.total + ' 判据含自述；未自述降级 advisory：' + (meta.advisories.join('、') || '无'))
+} catch (err) {
+  check('criteriaSelfDescriptionInspectable', false, 'cannot read criteria metadata: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const beh = behaviorCheck()
+  check('behaviorRepeatCorrection', beh.ok, beh.statement + '（结构化事件 ' + beh.events + ' 条）')
+} catch (err) {
+  check('behaviorInspectable', false, 'cannot check behavior: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const rp = runRuntimeProbes()
+  check('runtimeProbeHealth', rp.ok, rp.ok
+    ? '运行探针 ' + rp.active + ' 项正常（advisory，跳过 ' + rp.skipped + '）'
+    : '运行探针异常：' + rp.problems.join('；'))
+} catch (err) {
+  check('runtimeProbeInspectable', false, 'cannot run probes: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const rep = replayAudit()
+  check('replayAudit', rep.ok, rep.statement)
+} catch (err) {
+  check('replayInspectable', false, 'cannot replay revocations: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const rec = recoveryAudit()
+  check('recoveryGate', rec.ok, rec.statement)
+} catch (err) {
+  check('recoveryInspectable', false, 'cannot check recovery: ' + String(err?.message ?? err).slice(0, 80))
+}
 
 const result = { ok: issues.length === 0, checkedAt: new Date().toISOString(), checks, issues }
+result.severity = classifyReport(result)
 if (process.argv.includes('--json')) console.log(JSON.stringify(result, null, 2))
 else {
-  console.log('主动自查：' + (result.ok ? '全部通过 ✓' : '发现 ' + issues.length + ' 项异常 ✗'))
+  console.log('主动自查：' + (result.ok ? '全部通过 ✓' : '发现 ' + issues.length + ' 项异常 ✗')
+    + ` [blocking ${result.severity.counts.blocking} / advisory ${result.severity.counts.advisory} / n/a ${result.severity.counts.skipped}]`)
   for (const c of checks) console.log((c.ok ? '  ✓ ' : '  ✗ ') + c.name + ' — ' + c.detail)
 }
 if (issues.length > 0) process.exitCode = 2

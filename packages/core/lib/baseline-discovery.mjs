@@ -14,8 +14,8 @@ import { enqueueCandidate, toCriterionSample } from './fuzz-to-propose.mjs'
 import { buildCases } from './invariant-fuzz.mjs'
 import { propose } from './propose-criteria.mjs'
 import { judgeWeekly } from './weekly-invariant.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 const BASELINE = join(WORKSPACE, 'logs', 'anchors', 'baseline.json')
 const SCHED = join(homedir(), '.dsh', 'storages', 'schedule.json')
 
@@ -75,9 +75,9 @@ export function collectBaseline() {
   return out
 }
 
-export function loadBaseline() {
-  if (!existsSync(BASELINE)) return null
-  return JSON.parse(readFileSync(BASELINE, 'utf8'))
+export function loadBaseline(file = BASELINE) {
+  if (!existsSync(file)) return null
+  return JSON.parse(readFileSync(file, 'utf8'))
 }
 
 /** 偏离检测：target 多出字段（强）／缺字段（弱）、record 值类型或长度越出数据画像（强）。 */

@@ -9,19 +9,19 @@
 //   6. 发布门正例模板里的 probe 必须都已注册
 // 所有输入都可经 opts 注入（r6 用它验证元规则自己也会红，避免「排序后自证」那类纸面绿）。
 // 用法：node tools/registry-meta.mjs [--json]
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CHECK_CLASS, CATEGORIES } from './check-registry.mjs'
 import { LIMITS, LIMIT_KIND } from './hub-limits.mjs'
 import { LIMIT_STEMS, PATTERNS } from './failure-pattern-probes.mjs'
+import { CORE_LIB, WORKSPACE } from './hub-metrics.mjs'
 import { REGISTRY_PATH } from './data-dir.mjs'
 import { MECHANISM_TOUCHES, NON_MECHANISM_TOUCHES, TOUCH_PROBES } from './invariant-coverage.mjs'
 import { compileSpec } from './criteria-dsl.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
-const SELF_CHECK = join(WORKSPACE, 'tools', 'proactive-self-check.mjs')
+const SELF_CHECK = join(CORE_LIB, 'proactive-self-check.mjs')
 // 判定函数里返回的检查项（name: '...'）也是自检项，必须纳入分类校验；否则动态判定项会绕过元规则。
-const JUDGE_MODULE = join(WORKSPACE, 'tools', 'weekly-invariant.mjs')
+const JUDGE_MODULE = join(CORE_LIB, 'weekly-invariant.mjs')
 const TEMPLATE = join(WORKSPACE, 'logs', 'baseline', 'invariants-template.json')
 const CRITERIA_REGISTRY = REGISTRY_PATH
 const KIND_VALUES = new Set(['absolute', 'delta', 'ratio', 'baseline'])
@@ -29,6 +29,16 @@ const KIND_VALUES = new Set(['absolute', 'delta', 'ratio', 'baseline'])
 function readText(path) {
   return existsSync(path) ? readFileSync(path, 'utf8') : ''
 }
+
+// 口径漂移检测扫的是 tools/*.mjs 的实现目录：独立仓库读包内 lib，工作区读 tools 薄包装层。
+function toolSourcesDir() {
+  const wsTools = join(WORKSPACE, 'tools')
+  if (existsSync(wsTools) && readdirSync(wsTools).some((f) => f.endsWith('.mjs') && readText(join(wsTools, f)).includes('薄包装'))) {
+    return wsTools
+  }
+  return CORE_LIB
+}
+const TOOLS_SOURCE_DIR = toolSourcesDir()
 
 export function checkRegistryMeta(opts = {}) {
   const limits = opts.limits ?? LIMITS
@@ -42,6 +52,7 @@ export function checkRegistryMeta(opts = {}) {
   const categories = opts.categories ?? CATEGORIES
   const selfCheckSrc = opts.selfCheckSrc ?? readText(SELF_CHECK)
   const judgeSrc = opts.judgeSrc ?? readText(JUDGE_MODULE)
+  const toolsDir = opts.toolsDir ?? TOOLS_SOURCE_DIR
   const template = 'template' in opts ? opts.template : (existsSync(TEMPLATE) ? JSON.parse(readFileSync(TEMPLATE, 'utf8')) : null)
 
   const errors = []
@@ -93,7 +104,16 @@ export function checkRegistryMeta(opts = {}) {
   else {
     const found = new Set()
     for (const m of selfCheckSrc.matchAll(/check\('([A-Za-z0-9_]+)'/g)) found.add(m[1])
+    for (const m of selfCheckSrc.matchAll(/checkIf\('[A-Za-z0-9_]+',\s*'([A-Za-z0-9_]+)'/g)) found.add(m[1])
     for (const m of judgeSrc.matchAll(/name: '([A-Za-z0-9_]+)'/g)) found.add(m[1])
+    for (const dir of [CORE_LIB, toolsDir]) {
+      if (!existsSync(dir)) continue
+      for (const f of readdirSync(dir).filter((x) => x.endsWith('.mjs'))) {
+        const src = readText(join(dir, f))
+        for (const m of src.matchAll(/check\('([A-Za-z0-9_]+)'/g)) found.add(m[1])
+        for (const m of src.matchAll(/checkIf\('[A-Za-z0-9_]+',\s*'([A-Za-z0-9_]+)'/g)) found.add(m[1])
+      }
+    }
     for (const name of found) {
       if (!checkClass[name]) errors.push('自检项 ' + name + ' 未登记分类（CHECK_CLASS）——新增检查必须先说清它覆盖哪类失败')
     }
@@ -143,7 +163,7 @@ export function checkRegistryMeta(opts = {}) {
       }
     }
   } catch (err) {
-    errors.push('判据注册表不是合法 JSON：' + join(WORKSPACE, 'tools', 'criteria-registry.json') + ' — ' + String(err?.message ?? err).slice(0, 60))
+    errors.push('判据注册表不是合法 JSON：' + registryFile + ' — ' + String(err?.message ?? err).slice(0, 60))
   }
 
   return {

@@ -1,0 +1,70 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { classifyReport, severityOf } from '../packages/core/lib/severity.mjs'
+import { crossCheck } from '../packages/core/lib/multi-source.mjs'
+import { checkExternalFixtures } from '../packages/core/lib/fixture-check.mjs'
+import { criteriaSelfDescription } from '../packages/core/lib/criteria-metadata.mjs'
+import { collectBehaviorEvents, judgeBehavior } from '../packages/core/lib/behavior.mjs'
+import { runRuntimeProbes } from '../packages/core/lib/runtime-probes.mjs'
+import { replayAudit } from '../packages/core/lib/replay.mjs'
+import { recoveryAudit, resume } from '../packages/core/lib/recovery.mjs'
+
+test('分级报告把 blocking / advisory / n/a 分开', () => {
+  assert.equal(severityOf('anchorAudit'), 'blocking')
+  assert.equal(severityOf('lintWarnings'), 'advisory')
+  const r = classifyReport({ checks: [
+    { name: 'anchorAudit', ok: true },
+    { name: 'lintWarnings', ok: false, detail: 'warnings=9' },
+    { name: 'indexBytes', ok: true, skipped: true },
+    { name: 'triagePlugin', ok: false, detail: 'plugin=1' },
+  ] })
+  assert.equal(r.ok, false)
+  assert.equal(r.counts.blocking, 1)
+  assert.equal(r.counts.advisory, 1)
+  assert.equal(r.counts.skipped, 1)
+  assert.equal(r.counts.pass, 1)
+})
+
+test('多源交叉：单侧红入疑似误判，双侧红才 blocking', () => {
+  const a = crossCheck({ live: { injectedCount: 120, bytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  assert.equal(a.ok, true)
+  const b = crossCheck({ live: { injectedCount: 140, bytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  assert.equal(b.ok, false)
+  assert.equal(b.checks[0].agreement, 'disagreement')
+})
+
+test('外部 fixture 第二意见与判据一致', () => {
+  const r = checkExternalFixtures()
+  assert.equal(r.ok, true)
+  assert.equal(r.total, 4)
+})
+
+test('判据自述：缺自述降级 advisory', () => {
+  const r = criteriaSelfDescription()
+  assert.ok(r.total >= 13)
+  assert.ok(r.described > 0)
+  assert.ok(Array.isArray(r.advisories))
+})
+
+test('行为域：3 轮内重复纠正判为机制失效', () => {
+  const events = [
+    { kind: 'correction', cue: '我说了', seq: 100 },
+    { kind: 'correction', cue: '我说了', seq: 102 },
+  ]
+  const v = judgeBehavior(events)
+  assert.equal(v.ok, false)
+  assert.equal(v.repeats.length, 1)
+  assert.equal(collectBehaviorEvents({ ledger: '/nonexistent', signals: [{ text: 'exit code 1' }] })[0].kind, 'tool-failure')
+})
+
+test('运行域只读探针、撤销回放与停机恢复', () => {
+  const rp = runRuntimeProbes({ persist: false })
+  assert.equal(typeof rp.ok, 'boolean')
+  assert.equal(rp.severity, 'advisory')
+  const rep = replayAudit({ persist: false })
+  assert.equal(rep.ok, true)
+  assert.ok(rep.activeCriteriaCount >= 13)
+  const rec = recoveryAudit()
+  assert.equal(rec.halted, false)
+  assert.equal(resume('短').ok, false)
+})

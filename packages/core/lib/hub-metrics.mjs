@@ -3,17 +3,105 @@
 // 避免两处各自的解析正则漂移（S-014 类问题的根治）。
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, parse, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-export const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
+// 包所在仓库根 = packages/core/lib/../.. = <repo>；工作区根 = 仓库根/../..（仅当仓库位于 <workspace>/projects/<repo> 时）。
+// 这样从任何 cwd（包括宿主的 profile 目录）导入本模块，读取的工具、正例模板、宿主源码都指向同一份单源实现。
+const HERE = dirname(fileURLToPath(import.meta.url))
+export const PACKAGE_ROOT = resolve(HERE, '..', '..')
+// 从包根逐级向上找包含 tools/ 与 notes/ 的工作区根；找不到时退回包根。
+function detectWorkspace() {
+  const roots = []
+  if (process.env.DSH_SELF_ITERATION_WORKSPACE) return process.env.DSH_SELF_ITERATION_WORKSPACE
+  // 工作区根特征：notes/ + tools/ + logs/ + AGENTS.md。
+  // 仅 cwd 不可靠（宿主可能在 profile 目录），因此按「包位置 → DSH_HOME 所在盘 → 当前 cwd」顺序探测。
+  const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+  const isWorkspace = (p) => p && existsSync(join(p, 'notes')) && existsSync(join(p, 'tools')) && existsSync(join(p, 'logs'))
+  const candidates = [PACKAGE_ROOT, resolve(dshHome, '..'), resolve(dshHome, '..', '..'), process.cwd()]
+  if (process.env.DSH_PROFILE_DIR) candidates.push(resolve(process.env.DSH_PROFILE_DIR, '..', '..'))
+  // DSH_HOME 可能是 junction，真实目录所在盘符优先于 cwd 盘符。
+  try {
+    const real = existsSync(dshHome) ? readlinkSync(dshHome) : ''
+    if (real) {
+      const root = parse(resolve(real)).root
+      // 仅扫 junction 真实盘符的一级目录，定位包含工作区特征（notes/tools/logs/AGENTS.md）的目录。
+      try {
+        for (const d of readdirSync(root, { withFileTypes: true })) {
+          if (d.isDirectory()) candidates.push(join(root, d.name))
+        }
+      } catch {}
+      candidates.push(root)
+    }
+  } catch {}
+  candidates.push(parse(dshHome).root)
+  roots.push(...candidates)
+  for (const start of roots) {
+    let cur = start
+    for (let i = 0; cur && i < 6; i += 1) {
+      if (isWorkspace(cur)) {
+        // 同时命中多个目录（如盘根扫描）时，优先含 AGENTS.md 的工作区根。
+        if (existsSync(join(cur, 'AGENTS.md'))) return cur
+      }
+      const parent = dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  }
+  for (const start of roots) {
+    let cur = start
+    for (let i = 0; cur && i < 6; i += 1) {
+      if (isWorkspace(cur)) return cur
+      const parent = dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  }
+  return PACKAGE_ROOT
+}
+export const WORKSPACE = detectWorkspace()
 export const MEMDIR = join(homedir(), '.dsh', 'memory')
 export const AUDIT = join(MEMDIR, 'audit.jsonl')
 export const AUTO_LOG = join(MEMDIR, '_user', 'auto-write-debug.log')
-export const TRIAGE = join(WORKSPACE, 'tools', 'plugin-issue-triage.mjs')
-export const LINT = join(WORKSPACE, 'tools', 'memory-lint.mjs')
+export const TOOLS_DIR = join(WORKSPACE, 'tools')
+const toolImpl = (name) => {
+  const wrapper = join(TOOLS_DIR, name)
+  // 薄包装只是转发；优先跑同目录实现，避免在未展开工作区布局时把工具解析到错误路径。
+  if (existsSync(join(HERE, name))) return join(HERE, name)
+  return wrapper
+}
+export const TRIAGE = toolImpl('plugin-issue-triage.mjs')
+export const LINT = toolImpl('memory-lint.mjs')
+export const SELF_CHECK = join(HERE, 'proactive-self-check.mjs')
+export const CLOSEOUT = join(HERE, 'closeout.mjs')
+
+// 代码指纹：把「宿主进程内存里加载的代码」与「磁盘上的当前代码」区分开。
+// DSH 宿主进程启动后不会重载 ESM 模块，改磁盘文件对运行中的插件不生效；
+// 没有指纹时这种失效是隐形的——日志里只看到「机检未通过」，看不出真正原因是没重启。
+export function coreFingerprint() {
+  const files = [
+    join(HERE, 'closeout.mjs'),
+    join(HERE, 'proactive-self-check.mjs'),
+    join(HERE, 'hub-metrics.mjs'),
+    join(HERE, '..', '..', 'host', 'index.js'),
+  ]
+  const h = createHash('sha256')
+  for (const f of files) {
+    try {
+      const st = statSync(f)
+      h.update(f + ':' + st.size + ':' + Math.round(st.mtimeMs))
+    } catch {
+      h.update(f + ':missing')
+    }
+  }
+  return h.digest('hex').slice(0, 12)
+}
 export const LEDGER = join(WORKSPACE, 'logs', 'plugin-runtime-issues.md')
+// 实现单源：薄包装只是转发，读源码/源码目录时必须指向本包的真实实现。
+export const CORE_LIB = HERE
+export const HANDOFF_SRC = join(WORKSPACE, 'projects', 'dsh-memory-hub', 'packages', 'auto-handoff', 'lib', 'auto-handoff-host.js')
 
 export function pct(arr, p) {
   if (!arr.length) return 0
@@ -35,6 +123,7 @@ export function runLint() {
   const idx = /索引 (\d+) B/.exec(out)
   const errs = /错误 (\d+)(?: 项|:)/.exec(out)
   const warns = /警告 (\d+)/.exec(out)
+  const mem = /记忆 (\d+)（user (\d+) \/ project (\d+)）/.exec(out)
   const simStart = out.indexOf('-- 高相似对')
   const simCount = simStart < 0 ? 0 : out.slice(simStart).split(/\r?\n/).filter((l) => /containment \d/.test(l)).length
   return {
@@ -42,9 +131,45 @@ export function runLint() {
     indexChars: /（上限 \d+ B、(\d+) 字）/.exec(out)?.[1] ?? null,
     lintErrors: errs ? +errs[1] : null,
     lintWarnings: warns ? +warns[1] : null,
+    activeMemories: mem ? +mem[1] : null,
     highSimilar: simCount,
     rawTail: out.split(/\r?\n/).slice(0, 8).join('\n'),
   }
+}
+// 实时注入读数：与宿主 auto-memory 的 renderMemoryIndexDetail 同口径
+// （user 索引 + project 索引，按 maxBytes 截断；预算内每条索引行 1 条）。
+// 审计日志是会话级定格快照，容量治理后不会刷新；门禁若继续读旧快照会永久误拦。
+export function liveInjection(opts = {}) {
+  const memoryDir = opts.memoryDir ?? MEMDIR
+  const maxBytes = opts.maxBytes ?? 16384
+  const lines = []
+  for (const dir of [join(memoryDir, '_user'), ...(opts.projectDirs ?? findProjectDirs(memoryDir))]) {
+    const idxFile = join(dir, 'MEMORY.md')
+    if (!existsSync(idxFile)) continue
+    for (const line of readFileSync(idxFile, 'utf8').split(/\r?\n/)) {
+      if (/^- \[[^\]]+\]\([^)]+\.md\)/.test(line)) lines.push(line)
+    }
+  }
+  const rawBytes = lines.reduce((s, l) => s + Buffer.byteLength(l + '\n', 'utf8'), 0)
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')
+  const names = lines.map((l) => norm(l.match(/^- \[[^\]]+\]\(([^)]+)\.md\)/)?.[1] ?? ''))
+  let used = 0
+  let count = 0
+  for (const line of lines) {
+    const sz = Buffer.byteLength(line + '\n', 'utf8')
+    if (used + sz > maxBytes) break
+    used += sz
+    count += 1
+  }
+  return { injectedCount: count, bytes: used, rawBytes, totalRows: lines.length, names }
+}
+
+function findProjectDirs(memoryDir) {
+  try {
+    return readdirSync(memoryDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name.startsWith('--f-') && d.name.endsWith('--') && existsSync(join(memoryDir, d.name, 'MEMORY.md')))
+      .map((d) => join(memoryDir, d.name))
+  } catch { return [] }
 }
 
 export function runTriage() {

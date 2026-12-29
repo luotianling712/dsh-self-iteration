@@ -20,8 +20,8 @@ import { join } from 'node:path'
 import { CASES } from './probe-selftest.mjs'
 import { allCriteria, compileSpec } from './criteria-dsl.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 import { ANCHOR_DIR as DIR, REGISTRY_PATH as REGISTRY } from './data-dir.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 const ANCHORS = join(DIR, 'probe-anchors.jsonl')
 const MANIFEST = join(DIR, 'manifest.json')
 const AUDIT = join(DIR, 'audit.jsonl')

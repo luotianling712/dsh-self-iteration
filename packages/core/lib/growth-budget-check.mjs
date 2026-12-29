@@ -3,10 +3,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { LIMITS } from './hub-baseline-check.mjs'
+import { liveInjection } from './hub-metrics.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 
 const HOME = homedir()
 const MEM = join(HOME, '.dsh', 'memory')
@@ -28,8 +29,8 @@ function row(name, current, cap, ratePerDay, note, sampleDays) {
 
 // ---- 注入预算（硬门见 hub-limits：indexBytes / injectedCount）----
 const audit = readFileSync(join(MEM, 'audit.jsonl'), 'utf8').trim().split(/\r?\n/).map(JSON.parse)
-const a0 = audit[0]
-const an = audit.at(-1)
+const live = liveInjection()
+const an = { ...audit.at(-1), bytes: live.bytes, injected: Array.from({ length: live.injectedCount }, (_, i) => i) }
 // 用近 7 天窗口算速率：首末差值在密集开发期会严重失真（曾算出负速率）。
 const cut = an.ts - 7 * 86400000
 const recent = audit.filter((r) => r.ts >= cut)
@@ -37,8 +38,8 @@ const b0 = recent[0] ?? a0
 const spanDays = Math.max((an.ts - b0.ts) / 86400000, 0.5)
 const byteRate = (an.bytes - b0.bytes) / spanDays
 const itemRate = ((an.injected?.length ?? 0) - (b0.injected?.length ?? 0)) / spanDays
-row('注入字节', an.bytes, LIMITS.indexBytes, byteRate, '硬门 ≤' + LIMITS.indexBytes + ' B', spanDays)
-row('注入条目', an.injected?.length ?? 0, LIMITS.injectedCount, itemRate, '硬门 ≤' + LIMITS.injectedCount + ' 条', spanDays)
+row('注入字节', live.bytes, LIMITS.indexBytes, byteRate, '实时索引；硬门 ≤' + LIMITS.indexBytes + ' B', spanDays)
+row('注入条目', live.injectedCount, LIMITS.injectedCount, itemRate, '实时索引；硬门 ≤' + LIMITS.injectedCount + ' 条', spanDays)
 
 // ---- lint 类（含零余量判定）----
 const lint = execFileSync(process.execPath, [join(WORKSPACE, 'tools', 'memory-lint.mjs')], { encoding: 'utf8' })

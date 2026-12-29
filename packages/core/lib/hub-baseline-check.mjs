@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { LIMITS, THRESHOLDS_VERSION } from './hub-limits.mjs'
-import { AUDIT, AUTO_LOG, LEDGER, collectLogs, readJsonl, runLint, runTriage, sha256 } from './hub-metrics.mjs'
+import { AUDIT, AUTO_LOG, LEDGER, collectLogs, liveInjection, readJsonl, runLint, runTriage, sha256 } from './hub-metrics.mjs'
 import { checkCoverage } from './invariant-coverage.mjs'
 
 // 兼容旧引用：growth-budget-check 等仍从本文件 import LIMITS。
@@ -29,6 +29,7 @@ function snapshot(mode, version, note) {
   const lint = runLint()
   const triage = runTriage()
   const logs = collectLogs()
+  const live = liveInjection()
   const snap = {
     capturedAt: new Date().toISOString(),
     mode,
@@ -39,6 +40,10 @@ function snapshot(mode, version, note) {
     lastProjectSlug: lastProject,
     auditLastBytes: audit.at(-1)?.bytes ?? null,
     auditLastInjectedCount: audit.at(-1)?.injected?.length ?? null,
+    // 当前真实注入读数（审计日志是会话级定格快照，容量治理后不会刷新）。
+    liveInjectedCount: live.injectedCount,
+    liveInjectedBytes: live.bytes,
+    liveInjectedRows: live.totalRows,
     auditProjectBytes: Object.fromEntries(Object.entries(byProject).map(([k, v]) => [k, { n: v.length, last: v.at(-1), max: Math.max(...v) }])),
     rolling3BytesDelta: projBytes.length >= 4 ? projBytes.at(-1) - projBytes.at(-4) : null,
     lint,
@@ -84,16 +89,23 @@ function compare(before, after, dryRun, gateOpts = {}) {
     if (rebase) warns.push('发布前后 projectSlug 不同，已声明 REBASE，字节与成本项跳过')
     else errors.push('projectSlugMismatch: 跨项目快照不可比，须在 after.note 写 REBASE:<理由> 显式重基线，或补同项目快照')
   }
-  const bBytes = sameProject ? before.auditLastBytes : null
-  const aBytes = sameProject ? after.auditLastBytes : null
+  // 注入字节/条目门：只读实时索引（与宿主 renderMemoryIndexDetail 同口径），不读会话定格审计快照。
+  // rolling3BytesDelta 仍用于看审计日志的时序增长趋势，但治理后已下降时按实时字节判定。
+  const bBytes = before.liveInjectedBytes ?? before.auditLastBytes
+  const aBytes = after.liveInjectedBytes ?? after.auditLastBytes
+  if (aBytes !== null) add('indexBytes', aBytes <= LIMITS.indexBytes, aBytes + ' > ' + LIMITS.indexBytes)
   if (sameProject && bBytes !== null && aBytes !== null) {
-    add('indexBytes', aBytes <= LIMITS.indexBytes, aBytes + ' > ' + LIMITS.indexBytes)
     add('indexBytesDelta', aBytes - bBytes <= LIMITS.indexBytesDelta, (aBytes - bBytes) + ' > ' + LIMITS.indexBytesDelta)
-    const rolling = after.rolling3BytesDelta
-    if (rolling !== null) add('rolling3BytesDelta', rolling <= LIMITS.rolling3BytesDelta, rolling + ' > ' + LIMITS.rolling3BytesDelta)
   }
-  const bCount = before.auditLastInjectedCount
-  const aCount = after.auditLastInjectedCount
+  // 滚动 3 次字节增量：审计日志是历史定格快照，容量治理使实时注入下降后，
+  // 仍拿旧审计 rolling 判红会把「已治理」误判为「回归」。仅在实时注入较基线上升时才应用该趋势门。
+  const rolling = after.rolling3BytesDelta
+  if (rolling !== null && bBytes !== null && aBytes !== null && aBytes > bBytes) {
+    add('rolling3BytesDelta', rolling <= LIMITS.rolling3BytesDelta, rolling + ' > ' + LIMITS.rolling3BytesDelta)
+  }
+  // 注入条目门：只读实时索引（与宿主 renderMemoryIndexDetail 同口径），不读会话定格审计快照。
+  const bCount = before.liveInjectedCount ?? before.auditLastInjectedCount
+  const aCount = after.liveInjectedCount ?? after.auditLastInjectedCount
   if (sameProject && bCount !== null && aCount !== null) {
     add('injectedCount', aCount <= LIMITS.injectedCount, aCount + ' > ' + LIMITS.injectedCount)
     add('injectedCountDelta', aCount - bCount <= LIMITS.injectedCountDelta, (aCount - bCount) + ' > ' + LIMITS.injectedCountDelta)

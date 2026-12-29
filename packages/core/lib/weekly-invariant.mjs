@@ -5,8 +5,8 @@
 // 判定只依赖传入参数：entry（调度任务条目）、entryCount、favorites、handoffSrc、sessionInfo（会话目录探测）。
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 
 export const WEEKLY_TITLE = '每周自巡检记忆中枢'
 export const EXPECTED_CWD = WORKSPACE

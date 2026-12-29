@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { readQueue } from './class-candidates.mjs'
 import { fuzzJudge } from './invariant-fuzz.mjs'
 import { propose } from './propose-criteria.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
 const SRC = "if (origin === 'subagent') skip()\n"
 // 判据侧需要的「其余维度全部合规」基线：让新判据的判定只受被发现的那个维度影响。

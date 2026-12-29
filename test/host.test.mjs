@@ -45,6 +45,18 @@ test('turn/end 异步跑机检并写入 closeout.jsonl', async () => {
   assert.equal(typeof rec.correctionsOpen, 'number')
 })
 
+test('撤销通道与收尾检查器可独立运行且可审计', async () => {
+  const { runCloseout } = await import('../packages/core/lib/closeout.mjs')
+  const { status } = await import('../packages/core/lib/revocation.mjs')
+  const r = await runCloseout({ autoRepair: false })
+  assert.equal(typeof r.ok, 'boolean')
+  assert.equal(typeof r.proactiveExit, 'number')
+  assert.equal(r.proactiveChecks > 20, true)
+  const st = status()
+  assert.equal(st.ok, true)
+  assert.equal(typeof st.revocations, 'number')
+})
+
 test('未闭环纠错会让注入文本出现告警', () => {
   const dir = mkdtempSync(join(tmpdir(), 'si-'))
   writeFileSync(join(dir, 'corrections.jsonl'), JSON.stringify({ seq: 1, at: Date.now(), cue: '测试', snippet: 'x', status: 'open' }) + '\n')

@@ -7,11 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-// 门限单源：索引字节上限与字数提示线从 hub-limits 取，lint 里不再写裸数字（否则改一处必漂移）。
+// 门限与工作区单源：索引字节上限与字数提示线从 hub-limits 取；工作区根从 hub-metrics 推导。
 import { LIMITS } from './hub-limits.mjs';
+import { WORKSPACE } from './hub-metrics.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKSPACE = path.resolve(HERE, '..');
 const args = process.argv.slice(2);
 const JSON_OUT = args.includes('--json');
 const VERBOSE = args.includes('--verbose');
@@ -84,6 +84,9 @@ const projectDirs = fs.existsSync(ROOTS.memory)
 const scopes = [];
 for (const [label, dir] of [['user', userDir], ...projectDirs.map((d) => ['project', d])]) {
   if (!fs.existsSync(dir)) { fail(label, `目录不存在：${dir}`); continue; }
+  // 空 project 桶（插件按 cwd 预建、尚无记忆）结构等价于空索引，不因缺 MEMORY.md 误判为索引失配。
+  if (label === 'project' && !fs.existsSync(path.join(dir, 'MEMORY.md'))
+    && !fs.readdirSync(dir).some((f) => f.endsWith('.md'))) continue;
   scopes.push({ label, dir });
 }
 
@@ -91,7 +94,10 @@ const memories = [];
 let indexCharsTotal = 0;
 let indexBytesTotal = 0;
 for (const sc of scopes) {
-  const entries = fs.readdirSync(sc.dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.md') && d.name !== 'MEMORY.md');
+  // 软静音（disabled: true）的记忆：正文与索引行保留，但不计入每轮注入，也不要求出现在索引里。
+  const allMd = fs.readdirSync(sc.dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.md') && d.name !== 'MEMORY.md');
+  const isDisabled = (f) => /^disabled:\s*true\s*$/m.test(fs.readFileSync(path.join(sc.dir, f.name), 'utf8'));
+  const entries = allMd.filter((d) => !isDisabled(d));
   const index = path.join(sc.dir, 'MEMORY.md');
   const links = [];
   if (!fs.existsSync(index)) fail(sc.label, '缺少 MEMORY.md');
@@ -134,7 +140,7 @@ for (const sc of scopes) {
       if (Number.isFinite(t) && t < Date.now()) warn(where, `${k} 已过期（${v}）`);
     }
   }
-  if (links.length !== entries.length) fail(`index:${sc.label}`, `条数不一致：MEMORY.md ${links.length} 行 / 磁盘 ${entries.length} 个 md`);
+  if (links.length !== entries.length) fail(`index:${sc.label}`, `条数不一致：MEMORY.md ${links.length} 行 / 磁盘活跃 ${entries.length} 个 md`);
 }
 
 // ---------- 笔记 ----------
@@ -233,6 +239,17 @@ if (fs.existsSync(ROOTS.skills)) {
 // ---------- 失效 wiki 链接 ----------
 const memoryTargets = new Set();
 for (const m of memories) { memoryTargets.add(m.name); memoryTargets.add(m.file.replace(/\.md$/, '')); }
+// 软静音记忆仍可用 memory_read 读取，wiki 链接不算失效（与 index 一致性口径一致）。
+for (const sc of scopes) {
+  for (const f of fs.readdirSync(sc.dir).filter((x) => x.endsWith('.md') && x !== 'MEMORY.md')) {
+    const raw = fs.readFileSync(path.join(sc.dir, f), 'utf8');
+    if (/^disabled:\s*true\s*$/m.test(raw)) {
+      const name = (parseFrontmatter(raw).data.name || f.replace(/\.md$/, '')).trim();
+      memoryTargets.add(name);
+      memoryTargets.add(f.replace(/\.md$/, ''));
+    }
+  }
+}
 const noteTargets = new Set(notes.flatMap((n) => [n.title, n.id]));
 const validTargets = new Set([...memoryTargets, ...noteTargets]);
 function checkWiki(label, text) {

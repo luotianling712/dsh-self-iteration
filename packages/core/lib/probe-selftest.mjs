@@ -5,8 +5,8 @@
 import { LIMITS } from './hub-limits.mjs'
 import { runProbes } from './failure-pattern-probes.mjs'
 import { allCriteria } from './criteria-dsl.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 
 const HANDOFF_GATE_SRC = 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint'
 

@@ -2,12 +2,68 @@
 // 形态空间单源（S-022）：调度任务的 target 形态不由脚本手写，而是从机制源码提取；
 // 矩阵（invariant-matrix.mjs）与探测器（failure-pattern-probes.mjs）都从这里取输入空间，
 // 机制新增一种形态时枚举自动包含它，而不是等谁想起来补一行。
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync, readlinkSync } from 'node:fs'
+import { homedir, platform } from 'node:os'
+import { dirname } from 'node:path'
+import { join, parse } from 'node:path'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
-
-// DSH 安装目录下的 asar；运行环境变了可用 DSH_ASAR 覆盖。
-export const DSH_ASAR = process.env.DSH_ASAR ?? ''
+// DSH 安装目录下的 asar；按运行时安装位置顺序探测，也可用 DSH_ASAR 覆盖。
+// 不写死盘符/用户目录：从已安装的 dsh 运行时、环境变量、常见安装位置推导候选。
+function defaultAsar() {
+  if (process.env.DSH_ASAR) return process.env.DSH_ASAR
+  const roots = []
+  // 运行时上下文给出的安装根（可能是 asar 内的 dsh 目录）与 Node 可执行文件所在目录。
+  // 逐级向上找 resources/app.asar，兼容 asar 内伪路径与真实安装目录。
+  for (const k of ['DSH_INSTALL_DIR', 'DSH_RUNTIME_DIR', 'DSH_CHECKOUT', 'ELECTRON_APP_PATH']) {
+    if (process.env[k]) roots.push(process.env[k])
+  }
+  if (process.env.DSH_NODE_EXECUTABLE) roots.push(dirname(process.env.DSH_NODE_EXECUTABLE))
+  if (process.env.DSH_PROFILE_DIR) roots.push(process.env.DSH_PROFILE_DIR)
+  // 从 DSH_HOME/junction 反推：~/.dsh 可能是同机其它盘的联接，安装目录常与 home 同盘。
+  const home = homedir()
+  const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
+  const common = platform() === 'win32'
+    ? [
+        'deepseek', 'DeepSeek', 'DSH', 'dsh',
+      ].flatMap((n) => [
+        join(parse(home).root, n),
+        join(localAppData, 'Programs', n),
+        join(programFiles, n),
+      ])
+    : []
+  // 同盘优先：从 DSH_HOME 真实所在盘符**扫一级目录**（安装目录通常不在盘根，只在盘根扫描会漏）。
+  const dshHome = process.env.DSH_HOME || join(home, '.dsh')
+  try {
+    const realHome = existsSync(dshHome) ? readlinkSync(dshHome) : ''
+    if (realHome) {
+      const root = parse(realHome).root
+      try {
+        for (const d of readdirSync(root, { withFileTypes: true })) {
+          if (d.isDirectory()) roots.push(join(root, d.name))
+        }
+      } catch {}
+      roots.push(root)
+    }
+  } catch {}
+  roots.push(...common)
+  const seen = new Set()
+  for (const root of roots) {
+    if (!root || seen.has(root)) continue
+    seen.add(root)
+    let cur = root
+    for (let depth = 0; depth < 8 && cur && cur !== parse(cur).root; depth += 1) {
+      for (const rel of ['resources/app.asar', 'app.asar']) {
+        const p = join(cur, rel)
+        if (existsSync(p)) return p
+      }
+      cur = dirname(cur)
+    }
+  }
+  return ''
+}
+export const DSH_ASAR = defaultAsar()
 export const SCHEDULE_ENTRY = 'dsh/node_modules/@deepseek-ai/dsh-schedule/lib/index.js'
 
 // 工具层对外的 target 取值（schedule_create 的 target 参数），是源码形态的上位集合。

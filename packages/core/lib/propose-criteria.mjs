@@ -8,8 +8,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { registerCandidate, verifyCandidate } from './anchor-gate.mjs'
 import { allCriteria, compileSpec } from './criteria-dsl.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 const HANDOFF_SRC = "if (origin === 'subagent') skip()\n"
 
 // 内置演示样本：标题含控制字符。七类基础判据全放行（它们不看标题），因此它是「现有类别覆盖不到」的样本。

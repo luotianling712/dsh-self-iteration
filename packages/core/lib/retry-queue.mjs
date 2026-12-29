@@ -9,8 +9,8 @@ import { readQueue } from './class-candidates.mjs'
 import { toCriterionSample } from './fuzz-to-propose.mjs'
 import { propose } from './propose-criteria.mjs'
 import { buildCases } from './invariant-fuzz.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
 
-const WORKSPACE = process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
 
 function clean(r) {

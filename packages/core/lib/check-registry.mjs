@@ -50,6 +50,22 @@ export const CHECK_CLASS = {
   weeklyEntryResolvable: ['structural'],
   // 防复发断言
   computerUseFact: ['structural'],
+  // 全功能补齐：分级/交叉/外部意见/自述/行为/运行/回放/恢复
+  multiSourceCrossCheck: ['assumption-invalid', 'drift-single-source'],
+  externalFixture: ['assumption-invalid'],
+  criteriaSelfDescription: ['implicit-exemption'],
+  behaviorRepeatCorrection: ['reuse-accumulation'],
+  runtimeProbeHealth: ['structural'],
+  replayAudit: ['implicit-exemption'],
+  recoveryGate: ['implicit-exemption'],
+  // 读取失败兜底项
+  multiSourceInspectable: ['structural'],
+  externalFixtureInspectable: ['structural'],
+  criteriaSelfDescriptionInspectable: ['structural'],
+  behaviorInspectable: ['structural'],
+  runtimeProbeInspectable: ['structural'],
+  replayInspectable: ['structural'],
+  recoveryInspectable: ['structural'],
   // 读取失败类（异常兜底项）
   scheduleInspectable: ['structural'],
   growthInspectable: ['structural'],
