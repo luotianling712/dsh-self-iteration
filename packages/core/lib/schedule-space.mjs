@@ -72,7 +72,11 @@ export const TOOL_LAYER_KINDS = ['new', 'new_once', 'this_session']
 /** 从 asar 直接读出一个文件的原始内容（不落盘、不起子进程）。 */
 export function extractAsarEntry(asarPath, relPath) {
   let fd
+  // Electron 主进程会给 fs 打 asar 补丁：把 *.asar 当目录解析，直接 openSync 会报
+  // 「ENOENT, not found in <path>」。读取归档字节本身必须在 noAsar 模式下进行。
+  const prevNoAsar = process.noAsar
   try {
+    process.noAsar = true
     fd = openSync(asarPath, 'r')
     const head = Buffer.alloc(8)
     readSync(fd, head, 0, 8, 0)
@@ -94,6 +98,7 @@ export function extractAsarEntry(asarPath, relPath) {
     return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
   } finally {
     if (fd !== undefined) { try { closeSync(fd) } catch {} }
+    process.noAsar = prevNoAsar
   }
 }
 
