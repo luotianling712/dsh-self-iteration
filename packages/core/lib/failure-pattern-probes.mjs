@@ -423,7 +423,19 @@ function main() {
   const asJson = process.argv.includes('--json')
   const onlyIdx = process.argv.indexOf('--only')
   const only = onlyIdx >= 0 ? String(process.argv[onlyIdx + 1] ?? '').split(',').filter(Boolean) : null
-  const rows = runProbes(only)
+  // 复用外部已采集的 lint：zero-margin 探针要读注入容量，重复跑 memory-lint 每次约 1.6 秒。
+  const cacheIdx = process.argv.indexOf('--lint-cache')
+  let ctxOverride = {}
+  if (cacheIdx >= 0) {
+    const p = process.argv[cacheIdx + 1]
+    try {
+      if (p && existsSync(p)) {
+        const c = JSON.parse(readFileSync(p, 'utf8'))
+        if (c.lint) ctxOverride.lint = c.lint
+      }
+    } catch {}
+  }
+  const rows = runProbes(only, ctxOverride)
   const failed = rows.filter((r) => !r.pass)
   const result = { checkedAt: new Date().toISOString(), ok: failed.length === 0, total: rows.length, failed: failed.length, rows }
   if (asJson) console.log(JSON.stringify(result, null, 2))

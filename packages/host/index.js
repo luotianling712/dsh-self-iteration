@@ -4,9 +4,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
+import { spawn } from 'node:child_process'
 import { record } from '../core/lib/corrections.mjs'
 import { WORKSPACE, coreFingerprint } from '../core/lib/hub-metrics.mjs'
-import { runCloseout } from '../core/lib/closeout.mjs'
+import { CLOSEOUT } from '../core/lib/hub-metrics.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -79,23 +80,32 @@ export function apply(ctx, config = {}) {
     if (!event || event.type !== 'turn/end') return
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
-    // 异步运行收尾检查器（机检 + 纠正台账 + 词面自检 + 可审计撤销），不阻塞事件循环。
-    // 结果落台账后，下一轮 section 才会读到。
-    void (async () => {
+    // 收尾检查必须跑在**独立子进程**里：closeout 内部用 spawnSync/execFileSync 同步读盘与起子进程，
+    // 若在宿主事件循环内调用（即使是 async 包装），仍会同步阻塞主线程十几秒——用户表现为
+    // 「正文已输出但仍在转圈、紧接着发消息有滞后」。这里用异步 spawn，宿主只等退出事件。
+    const child = spawn(process.execPath, [CLOSEOUT, '--json', '--workspace', cwd], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    let out = ''
+    child.stdout?.on('data', (d) => { out = (out + d.toString()).slice(-16000) })
+    child.on('error', () => {})
+    child.on('close', () => {
       let failed = true
       let proactiveExit = 1
       let correctionsOpen = 0
       let tail = ''
       let severity = null
       try {
-        const r = await runCloseout({ workspace: cwd, ledger: join(dir, 'corrections.jsonl') })
+        const j = out.slice(out.indexOf('{'))
+        const r = JSON.parse(j)
         failed = !r.ok
         proactiveExit = r.proactiveExit
         correctionsOpen = r.correctionsOpen
         severity = r.severity
-        tail = r.issues.join('；').slice(-1500)
+        tail = (r.issues ?? []).join('；').slice(-1500)
       } catch (err) {
-        tail = '收尾检查器异常：' + String(err?.message ?? err).slice(0, 200)
+        tail = '收尾检查器输出不可解析：' + String(err?.message ?? err).slice(0, 160)
       }
       let corr = { added: 0, open: correctionsOpen }
       try { corr = record({ ledger: join(dir, 'corrections.jsonl'), sessionId: session?.id }) } catch {}
@@ -117,6 +127,6 @@ export function apply(ctx, config = {}) {
           console.warn(`[self-iteration] 收尾未通过：机检 exit=${rec.proactiveExit}，未闭环纠错 ${rec.correctionsOpen} 条（见 ${join(dir, 'closeout.jsonl')}）`)
         } catch {}
       }
-    })()
+    })
   })
 }

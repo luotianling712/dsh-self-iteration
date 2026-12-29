@@ -12,12 +12,23 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { LIMITS, THRESHOLDS_VERSION } from './hub-limits.mjs'
 import { AUDIT, AUTO_LOG, LEDGER, collectLogs, liveInjection, readJsonl, runLint, runTriage, sha256 } from './hub-metrics.mjs'
+import { existsSync as fsExists, readFileSync as fsRead } from 'node:fs'
+
+// 复用外部已采集的 lint 结果：memory-lint 单次约 1.6 秒，机检里被 snapshot(2 次)、
+// failure-pattern-probes、crossCheck 重复调用，传 --lint-cache <json> 可省 3-4 次重复采集。
+function sharedLint() {
+  const i = process.argv.indexOf('--lint-cache')
+  if (i < 0) return null
+  const p = process.argv[i + 1]
+  if (!p || !fsExists(p)) return null
+  try { return JSON.parse(fsRead(p, 'utf8')).lint ?? null } catch { return null }
+}
 import { checkCoverage } from './invariant-coverage.mjs'
 
 // 兼容旧引用：growth-budget-check 等仍从本文件 import LIMITS。
 export { LIMITS, THRESHOLDS_VERSION }
 
-function snapshot(mode, version, note) {
+function snapshot(mode, version, note, lintShared) {
   const audit = readJsonl(AUDIT)
   const byProject = {}
   for (const row of audit) {
@@ -26,7 +37,7 @@ function snapshot(mode, version, note) {
   }
   const lastProject = audit.at(-1)?.projectSlug ?? '?'
   const projBytes = byProject[lastProject] ?? []
-  const lint = runLint()
+  const lint = lintShared ?? runLint()
   const triage = runTriage()
   const logs = collectLogs()
   const live = liveInjection()
@@ -202,7 +213,7 @@ function main() {
   const val = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : dflt }
   if (cmd === 'snapshot') {
     const snap = snapshot(flag('--before') ? 'before' : flag('--after') ? 'after' : 'manual',
-      val('--version'), val('--note'))
+      val('--version'), val('--note'), sharedLint())
     const out = val('--out')
     if (out) { mkdirSync(dirname(resolve(out)), { recursive: true }); writeFileSync(resolve(out), JSON.stringify(snap, null, 2), 'utf8') }
     console.log(JSON.stringify(snap, null, 2))
@@ -210,7 +221,7 @@ function main() {
   }
   if (cmd === 'compare') {
     // 位置参数只取两个快照路径；带值的长参数（--changes 等）的值不能被误当成快照。
-    const VALUE_FLAGS = ['--changes', '--version', '--note', '--out']
+    const VALUE_FLAGS = ['--changes', '--version', '--note', '--out', '--lint-cache']
     const positional = []
     for (let i = 0; i < rest.length; i += 1) {
       const x = rest[i]

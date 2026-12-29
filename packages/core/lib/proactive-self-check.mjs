@@ -76,12 +76,26 @@ function checkIf(group, name, ok, detail, owner) {
 }
 
 // 1. 记忆/笔记/skill 体检
-const lint = caps.groups.memoryLint ? run('memory-lint.mjs') : ''
-const lintErrors = +(/错误 (\d+)(?: 项|:)/.exec(lint)?.[1] ?? -1)
-const lintWarnings = +/警告 (\d+)/.exec(lint)?.[1] ?? -1
-const indexBytes = +/索引 (\d+) B/.exec(lint)?.[1] ?? -1
-const simStart = lint.indexOf('-- 高相似对')
-const highSimilar = simStart < 0 ? 0 : lint.slice(simStart).split(/\r?\n/).filter((l) => /containment \d/.test(l)).length
+// memory-lint 单次约 1.6 秒，机检里被 snapshot(2 次)、failure-pattern-probes、crossCheck 重复调用。
+// 这里只采集一次（--json 拿结构化结果），并把结果写缓存供后续消费点用 --lint-cache 复用。
+const lintJsonText = caps.groups.memoryLint ? run('memory-lint.mjs', ['--json']) : ''
+let lintJson = null
+try { if (lintJsonText) lintJson = JSON.parse(lintJsonText.slice(lintJsonText.indexOf('{'))) } catch {}
+const lintErrors = lintJson ? (lintJson.errors?.length ?? 0) : -1
+const lintWarnings = lintJson ? (lintJson.warnings?.length ?? 0) : -1
+const indexBytes = lintJson ? (lintJson.indexBytesTotal ?? -1) : -1
+// 用完整对数，不用展示条数：文本只渲染前 12 条，拿它判门限（15）等于永不生效。
+const highSimilar = lintJson ? (lintJson.duplicatePairTotal ?? lintJson.duplicatePairs?.length ?? 0) : 0
+// 供子进程复用的 lint 形状（与 hub-metrics.runLint 返回值同构）
+const lintShared = lintJson ? {
+  indexBytes: lintJson.indexBytesTotal,
+  indexChars: lintJson.indexCharsTotal,
+  lintErrors,
+  lintWarnings,
+  activeMemories: lintJson.counts?.memories,
+  highSimilar,
+  rawTail: '',
+} : null
 checkIf('memoryLint', 'lintErrors', lintErrors === 0, 'errors=' + lintErrors)
 checkIf('memoryLint', 'lintWarnings', lintWarnings <= LIMITS.warnings, 'warnings=' + lintWarnings + ' (≤' + LIMITS.warnings + ')')
 checkIf('memoryLint', 'indexBytes', indexBytes > 0 && indexBytes <= LIMITS.indexBytes, 'indexBytes=' + indexBytes + ' (≤' + LIMITS.indexBytes + ')')
@@ -99,13 +113,17 @@ checkIf('triage', 'triageUnknown', unknown <= LIMITS.unknown, 'unknown=' + unkno
 // 3. 基线护栏脚本语法与同刻自洽
 const probeDir = join(W, 'logs', 'probe')
 mkdirSync(probeDir, { recursive: true })
+// lint 复用缓存：一次采集，多处消费（省下 3-4 次约 1.6 秒的重复扫描）
+const lintCachePath = lintShared ? join(probeDir, 'selfcheck-lint.json') : ''
+if (lintCachePath) { try { writeFileSync(lintCachePath, JSON.stringify({ lint: lintShared }), 'utf8') } catch {} }
 if (caps.groups.baselineGuard) {
   const b = join(probeDir, 'selfcheck-b.json')
   const a = join(probeDir, 'selfcheck-a.json')
   try {
     const gate = join(CORE_LIB, 'hub-baseline-check.mjs')
     const snap = (mode, out) => {
-      const r = spawnSync(process.execPath, [gate, 'snapshot', mode, '--version', 'selfcheck', '--out', resolve(W, out)], { cwd: W, encoding: 'utf8' })
+      const extra = lintCachePath ? ['--lint-cache', lintCachePath] : []
+      const r = spawnSync(process.execPath, [gate, 'snapshot', mode, '--version', 'selfcheck', '--out', resolve(W, out), ...extra], { cwd: W, encoding: 'utf8' })
       if (r.status !== 0) throw new Error('snapshot ' + mode + ' failed: ' + String(r.stderr ?? '').slice(0, 100))
     }
     snap('--before', b)
@@ -281,7 +299,8 @@ try {
 
 // 8. 失败模式分类学（S-022）：七类是「生成问题」的入口，任何一类失败即说明该类在当前状态下已出问题。
 try {
-  const out = caps.groups.failurePatterns ? run('failure-pattern-probes.mjs', ['--json']) : ''
+  const probeExtra = lintCachePath ? ['--lint-cache', lintCachePath] : []
+  const out = caps.groups.failurePatterns ? run('failure-pattern-probes.mjs', ['--json', ...probeExtra]) : ''
   let parsed = null
   try { parsed = JSON.parse(out.slice(out.indexOf('{'))) } catch {}
   const rows = parsed?.rows ?? []
@@ -331,7 +350,7 @@ checkIf('memoryLint', 'computerUseFact', memFiles.includes('computer-use-builtin
 
 // 10. 全功能补齐：多源交叉 / 外部 fixture / 判据自述 / 行为域 / 运行域 / 撤销回放 / 停机恢复
 try {
-  const cross = crossCheck()
+  const cross = crossCheck(lintShared ? { lint: lintShared } : {})
   check('multiSourceCrossCheck', cross.ok, cross.ok
     ? '多源一致：' + cross.checks.map((c) => c.field + '=' + c.agreement).join('、')
     : '多源分歧（已入疑似误判台账）：' + cross.checks.filter((c) => !c.ok).map((c) => c.field).join('、'))
@@ -391,5 +410,6 @@ else {
     + ` [blocking ${result.severity.counts.blocking} / advisory ${result.severity.counts.advisory} / n/a ${result.severity.counts.skipped}]`)
   for (const c of checks) console.log((c.ok ? '  ✓ ' : '  ✗ ') + c.name + ' — ' + c.detail)
 }
+if (lintCachePath) { try { rmSync(lintCachePath, { force: true }) } catch {} }
 // 退出码只反映「自迭代自己的 blocking」；归属别的功能的越限走 advisory，不阻止自迭代收尾。
 if (result.severity.counts.blocking > 0) process.exitCode = 2

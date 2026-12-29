@@ -318,7 +318,10 @@ const summary = {
   budgets: BUDGET,
   errors, warnings,
   info: infos,
-  duplicatePairs: dupPairs.slice(0, 20),
+    duplicatePairs: dupPairs.slice(0, 20),
+    // 完整对数：文本渲染只展示前 12 条，机检若用展示条数会永远测不到真实规模
+    // （展示上限 12 < 门限 15，等于这条门禁永不生效）。
+    duplicatePairTotal: dupPairs.length,
 };
 if (JSON_OUT) {
   console.log(JSON.stringify(summary, null, 2));
