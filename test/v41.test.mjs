@@ -153,6 +153,18 @@ test('G：前瞻评估登记后锁定，篡改可检出；未来样本结算 met
   const due = evaluateDue({ signals })
   const r = due.results.find((x) => x.id === rec.id)
   assert.equal(r.status, 'met')
+  // 结算必须写回台账：否则 weekly-review 的 criteria2 永远读到 met=0（判据2在台账层面永不可判定）。
+  const settled = JSON.parse(readFileSync(file, 'utf8').trim().split('\n').find((l) => l.includes(rec.id)))
+  assert.equal(settled.status, 'met')
+  assert.ok(settled.evaluatedAt)
+  assert.deepEqual(settled.actual, { toolFailureRate: 0 })
+  assert.equal(due.persisted.written, 1)
+  // 幂等：已结算记录不再参与，不重复写
+  const rerun = evaluateDue({ signals })
+  assert.equal(rerun.total, 0)
+  assert.equal(rerun.persisted.written, 0)
+  // 写回只改 status/evaluatedAt/actual，不动 hash 锁定的 change/metrics/horizonTurns → 篡改仍被检出
+  assert.equal(verifyEvaluation(rec.id).reason, 'tampered')
 })
 
 test('G：A/B 分流对同一会话稳定', () => {
