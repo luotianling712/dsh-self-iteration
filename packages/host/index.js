@@ -13,6 +13,7 @@ import { buildProfile } from '../core/lib/profile.mjs'
 import { currentStrategy, strategyText } from '../core/lib/strategy.mjs'
 import { bootstrapPreferences, readPreferences, writePreferences, syncFromCorrections, syncFromUserText } from '../core/lib/preferences.mjs'
 import { recordStrategyHit, evaluateEffects } from '../core/lib/effects.mjs'
+import { runSelfHealing } from '../core/lib/self-heal.mjs'
 import { readCorrections } from '../core/lib/profile.mjs'
 
 export const name = 'dsh-self-iteration'
@@ -191,6 +192,8 @@ export function apply(ctx, config = {}) {
         if (corr.added > 0) writePreferences(syncFromCorrections(readPreferences(), readCorrections()))
       } catch {}
       try { evaluateEffects() } catch {}
+      // 自愈：发现（探针/基线/指纹）→诊断→修复→验证→学习；只做白名单可逆动作，失败自动回滚。
+      try { runSelfHealing() } catch {}
       const rec = {
         at: Date.now(),
         cwd,

@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-heal-'))
+const { runSelfHealing, discover, readActions, readReflections } = await import('../packages/core/lib/self-heal.mjs')
+const { readProfile } = await import('../packages/core/lib/profile.mjs')
+const { readSignals } = await import('../packages/core/lib/signals.mjs')
+const { readPreferences } = await import('../packages/core/lib/preferences.mjs')
+const { readEffectReport } = await import('../packages/core/lib/effects.mjs')
+const { readBacktestReport } = await import('../packages/core/lib/backtest.mjs')
+const { archiveVersion, adoptBest, readArchive, rollbackTo } = await import('../packages/core/lib/benchmark.mjs')
+
+test('基准档案：候选按分数择优，旧版本可回退', () => {
+  const r1 = archiveVersion({ label: 'v1', change: 'baseline', score: { value: 60 } })
+  assert.equal(r1.version, 1)
+  assert.equal(adoptBest().adopted, 1)
+  archiveVersion({ label: 'v2', change: 'better', score: { value: 80 } })
+  assert.equal(adoptBest().adopted, 2)
+  archiveVersion({ label: 'v3', change: 'worse', score: { value: 70 } })
+  const r = adoptBest()
+  assert.equal(r.adopted, 2)
+  assert.equal(r.changed, false)
+  const rb = rollbackTo(1)
+  assert.equal(rb.ok, true)
+  const rows = readArchive()
+  assert.equal(rows.find((x) => x.version === 1).status, 'adopted')
+  assert.equal(rows.find((x) => x.version === 2).status, 'superseded')
+})
+
+test('自愈：发现脏信号/缺画像/缺偏好并修复、验证、写台账', () => {
+  const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'signals.jsonl'), [
+    JSON.stringify({ at: '2026-12-30T08:00:00.000Z', sessionId: 'unknown', task: 'qa', userChars: 0, assistantChars: 0, tools: [] }),
+    JSON.stringify({ at: '2026-12-30T08:01:00.000Z', sessionId: 's-1', task: 'qa', instructionKind: 'question', userChars: 10, assistantChars: 100, tools: ['pwsh'], toolFailures: 0, followUp: false, durationMs: 1000 }),
+  ].join('\n') + '\n', 'utf8')
+  const res = runSelfHealing()
+  assert.equal(res.failed, 0)
+  assert.ok(res.fixed >= 4, 'fixed=' + res.fixed + ' actions=' + JSON.stringify(res.actions.map((a) => a.id + ':' + a.status)))
+  assert.equal(readSignals(50).length, 1)
+  assert.ok(readSignals(50).every((s) => s.sessionId === 's-1'))
+  assert.equal(readProfile()?.turns, 1)
+  assert.ok(readPreferences().some((p) => p.status === 'active'))
+  assert.ok(readEffectReport())
+  assert.equal(readBacktestReport()?.ok, true)
+  assert.ok(readActions().length > 0)
+  assert.ok(existsSync(join(dir, 'actions.jsonl')))
+  assert.ok(existsSync(join(dir, 'backups')))
+  assert.ok(existsSync(join(dir, 'archive.jsonl')))
+})
+
+test('自愈：修复后验证失败自动回滚并写反思', () => {
+  const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
+  writeFileSync(join(dir, 'profile.json'), JSON.stringify({ turns: 0 }), 'utf8')
+  const before = readFileSync(join(dir, 'profile.json'), 'utf8')
+  const res = runSelfHealing({
+    fixers: {
+      'rebuild-profile': {
+        files: ['profile.json'],
+        apply() { writeFileSync(join(dir, 'profile.json'), JSON.stringify({ turns: 0, broken: true }), 'utf8') },
+        verify() { return false },
+      },
+    },
+  })
+  assert.ok(res.failed >= 1)
+  assert.equal(readFileSync(join(dir, 'profile.json'), 'utf8'), before)
+  const acts = readActions().filter((a) => a.id === 'profile-missing' || a.id === 'profile-stale')
+  assert.ok(acts.some((a) => a.status === 'failed-rolled-back' && a.rolledBack === true))
+  assert.ok(readReflections().some((r) => r.topic === 'profile-missing' || r.topic === 'profile-stale'))
+})
+
+test('自愈：宿主指纹不一致列为需确认，不自动修', () => {
+  const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
+  writeFileSync(join(dir, 'closeout.jsonl'), JSON.stringify({ at: Date.now(), coreFingerprint: 'oldfp', proactiveExit: 0, failed: false, correctionsOpen: 0 }) + '\n', 'utf8')
+  const c = discover()
+  const fp = c.find((x) => x.id === 'host-fingerprint')
+  assert.ok(fp)
+  assert.equal(fp.autoFixable, false)
+  assert.equal(fp.needsConfirm, '重启 DSH')
+})
