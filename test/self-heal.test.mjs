@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-heal-'))
+process.env.DSH_SELF_ITERATION_INSTALL_ROOT = mkdtempSync(join(tmpdir(), 'si-heal-inst-'))
 const { runSelfHealing, discover, readActions, readReflections } = await import('../packages/core/lib/self-heal.mjs')
+const { collectProbes, readProbes } = await import('../packages/core/lib/probes.mjs')
 const { readProfile } = await import('../packages/core/lib/profile.mjs')
 const { readSignals } = await import('../packages/core/lib/signals.mjs')
 const { readPreferences } = await import('../packages/core/lib/preferences.mjs')
@@ -80,4 +82,23 @@ test('自愈：宿主指纹不一致列为需确认，不自动修', () => {
   assert.ok(fp)
   assert.equal(fp.autoFixable, false)
   assert.equal(fp.needsConfirm, '重启 DSH')
+})
+
+test('探针：六域字段齐全并写入 probes.json', () => {
+  const p = collectProbes()
+  for (const k of ['runtime', 'config', 'memory', 'plugins', 'behavior', 'external']) assert.ok(p[k], k)
+  assert.equal(p.external.status, 'not-configured')
+  assert.ok(typeof p.runtime.fingerprintMatch === 'boolean')
+  assert.ok(readProbes()?.at)
+})
+
+test('自愈：清理 signals-state 非会话键；生成规则候选与运行报告', () => {
+  const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
+  writeFileSync(join(dir, 'signals-state.json'), JSON.stringify({ unknown: { events: 1 }, 'session-x': { events: 2 } }), 'utf8')
+  const res = runSelfHealing()
+  assert.equal(res.failed, 0)
+  assert.equal(readFileSync(join(dir, 'signals-state.json'), 'utf8').includes('unknown'), false)
+  assert.ok(existsSync(join(dir, 'rule-candidates.jsonl')))
+  assert.ok(existsSync(join(dir, 'self-iteration-report.md')))
+  assert.ok(readFileSync(join(dir, 'self-iteration-report.md'), 'utf8').includes('自迭代运行报告'))
 })

@@ -1,24 +1,27 @@
 #!/usr/bin/env node
 // 自愈运行时：发现 → 诊断 → 修复 → 验证 → 学习。
-// 发现来自数据健康检查、行为信号（重复要求/工具失败）、运行时指纹；修复只做白名单里的可逆动作
-// （隔离脏信号、重建画像、重算效果、补偏好、重跑回测），每步先备份，验证失败自动回滚。
-// 每次动作写 actions.jsonl；失败/被停用规则写 reflections.jsonl；修复后跑基准打分并归档（archive）。
+// 发现来自六域探针（runtime/config/memory/plugins/behavior/external）、数据健康检查、行为信号与指纹；
+// 修复只做白名单里的可逆动作（先备份、再应用、再验证，失败自动回滚）；每次动作写 actions.jsonl，
+// 失败/停用规则写 reflections.jsonl，沉淀候选写 rule-candidates.jsonl，并生成运行报告。
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import { DATA_DIR } from './data-dir.mjs'
+import { WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
-import { readProfile, buildProfile } from './profile.mjs'
+import { readProfile, buildProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport, evaluateEffects } from './effects.mjs'
 import { readPreferences, bootstrapPreferences } from './preferences.mjs'
 import { readBacktestReport, runBacktest } from './backtest.mjs'
-import { coreFingerprint } from './hub-metrics.mjs'
 import { scoreBenchmark, archiveVersion, adoptBest, readArchive } from './benchmark.mjs'
+import { collectProbes, readProbes } from './probes.mjs'
 
 const ACTIONS = join(DATA_DIR, 'actions.jsonl')
 const REFLECTIONS = join(DATA_DIR, 'reflections.jsonl')
 const BACKUPS = join(DATA_DIR, 'backups')
 const QUARANTINE = join(DATA_DIR, 'signals.quarantine.jsonl')
 const CLOSEOUT = join(DATA_DIR, 'closeout.jsonl')
+const CANDIDATES = join(DATA_DIR, 'rule-candidates.jsonl')
 const nowIso = () => new Date().toISOString()
 
 function readCloseout() {
@@ -40,9 +43,10 @@ export function readActions() {
   return out
 }
 
-/** 发现 + 诊断：返回候选问题（每条带根因假设、证据、能否自动修）。 */
+/** 发现 + 诊断：六域探针 + 数据健康 + 行为/基线候选，每条带证据与根因假设。 */
 export function discover(opts = {}) {
   const out = []
+  const probes = opts.probes ?? readProbes() ?? collectProbes()
   const raw = opts.signals ?? readSignals(2000)
   const valid = raw.filter(isValidSignal)
   const profile = opts.profile ?? readProfile()
@@ -60,12 +64,33 @@ export function discover(opts = {}) {
   if (!bt) out.push({ id: 'backtest-missing', kind: 'learning', severity: 'medium', title: '离线回测报告缺失', evidence: 'backtest-report.json 不存在', rootCause: '回测未运行', autoFixable: true, fixer: 'rerun-backtest' })
   else if (bt.ok === false) out.push({ id: 'backtest-failed', kind: 'learning', severity: 'high', title: '离线回测未通过', evidence: `falsePositiveRate=${bt.falsePositiveRate} r2OnQuestion=${bt.r2OnQuestion}`, rootCause: '策略规则误触发（回归），不能自动改判据，需人工检查', autoFixable: false })
 
+  // 探针异常：安装副本漂移可自动同步；配置/记忆/宿主状态只给确认项。
+  const pl = probes?.plugins ?? {}
+  if ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
+  if (probes?.config && probes.config.profilePatch === false) out.push({ id: 'config-missing', kind: 'config', severity: 'high', title: 'profile 配置文件缺失', evidence: 'cordis.patch.yml 不存在', rootCause: 'DSH profile 配置缺失', autoFixable: false, needsConfirm: '检查 DSH profile 配置' })
+  if (probes?.memory && probes.memory.memoryDirExists === false) out.push({ id: 'memory-missing', kind: 'memory', severity: 'medium', title: '记忆目录缺失', evidence: 'memory 目录不存在', rootCause: 'DSH 记忆目录未初始化', autoFixable: false, needsConfirm: '检查记忆中枢/DSH_HOME' })
+  if (probes?.runtime && probes.runtime.closeoutFresh === false && probes.runtime.closeoutAt) out.push({ id: 'closeout-stale', kind: 'runtime', severity: 'low', title: `收尾记录超过15分钟未更新（${probes.runtime.closeoutAt}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主可能未运行/未触发收尾', autoFixable: false, needsConfirm: '检查宿主是否在运行' })
+
+  // signals-state.json 里的非会话键（历史 unknown 残留）
+  try {
+    const sp = join(DATA_DIR, 'signals-state.json')
+    if (existsSync(sp)) {
+      const st = JSON.parse(readFileSync(sp, 'utf8'))
+      const badKeys = Object.keys(st).filter((k) => !/^session-/.test(k))
+      if (badKeys.length) out.push({ id: 'signals-state-dirty', kind: 'data-health', severity: 'low', title: `signals-state.json 有 ${badKeys.length} 个非会话键`, evidence: badKeys.join(','), rootCause: '历史 unknown 状态或旧格式残留', autoFixable: true, fixer: 'clean-state' })
+    }
+  } catch {}
+
   const recent = valid.slice(-20)
   const repeats = recent.filter((s) => s.repeatRequest).length
   if (repeats >= 2) out.push({ id: 'repeat-requests', kind: 'behavior', severity: 'low', title: `近 ${recent.length} 轮有 ${repeats} 次重复要求`, evidence: `repeatRequest=${repeats}`, rootCause: '用户重复同一要求，可能上轮未做到位', autoFixable: false })
   const failures = recent.reduce((a, s) => a + (s.toolFailures ?? 0), 0)
   const calls = recent.reduce((a, s) => a + (s.tools?.length ?? 0), 0)
   if (calls >= 5 && failures / calls > 0.1) out.push({ id: 'tool-failures', kind: 'behavior', severity: 'medium', title: `近20轮工具失败率 ${(failures / calls * 100).toFixed(1)}%（${failures}/${calls}）`, evidence: 'tool/result data.error', rootCause: '工具调用失败偏多，检查参数或环境', autoFixable: false })
+  const openCorr = (opts.corrections ?? readCorrections()).filter((c) => c.status !== 'closed' && !isMisjudgedCorrection(c)).length
+  if (openCorr > 0) out.push({ id: 'open-corrections', kind: 'behavior', severity: 'medium', title: `有 ${openCorr} 条用户纠正未闭环`, evidence: 'corrections.jsonl', rootCause: '纠正尚未落到机制层', autoFixable: false })
+  const unknownKind = valid.filter((s) => (s.instructionKind ?? 'unknown') === 'unknown').length
+  if (valid.length >= 5 && unknownKind / valid.length > 0.5) out.push({ id: 'baseline-drift', kind: 'behavior', severity: 'low', title: `指令类型 unknown 占 ${Math.round(unknownKind / valid.length * 100)}%（旧信号缺字段或分类未覆盖）`, evidence: `unknown=${unknownKind}/${valid.length}`, rootCause: '旧 schema 信号或新指令类型未覆盖', autoFixable: false })
 
   const co = opts.closeout ?? readCloseout()
   if (co && co.coreFingerprint && co.coreFingerprint !== coreFingerprint()) out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'high', title: `宿主未加载最新代码（${co.coreFingerprint} ≠ ${coreFingerprint()}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主进程启动后不重载 ESM 模块', autoFixable: false, needsConfirm: '重启 DSH' })
@@ -104,13 +129,90 @@ const FIXERS = {
     apply() { runBacktest() },
     verify() { const b = readBacktestReport(); return !!(b && b.ok) },
   },
+  'clean-state': {
+    files: ['signals-state.json'],
+    apply() {
+      const p = join(DATA_DIR, 'signals-state.json')
+      if (!existsSync(p)) return
+      const st = JSON.parse(readFileSync(p, 'utf8'))
+      for (const k of Object.keys(st)) if (!/^session-/.test(k)) delete st[k]
+      writeFileSync(p, JSON.stringify(st, null, 2), 'utf8')
+    },
+    verify() {
+      const p = join(DATA_DIR, 'signals-state.json')
+      if (!existsSync(p)) return true
+      return Object.keys(JSON.parse(readFileSync(p, 'utf8'))).every((k) => /^session-/.test(k))
+    },
+  },
+  'sync-install-copy': {
+    files: [],
+    apply() {
+      const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+      const srcRoot = join(WORKSPACE, 'projects', 'dsh-self-iteration')
+      const instRoot = process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(home, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration')
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      for (const f of collectProbes().plugins.required) {
+        const src = join(srcRoot, f)
+        if (!existsSync(src)) continue
+        const dst = join(instRoot, f)
+        if (existsSync(dst)) { mkdirSync(join(BACKUPS, stamp, 'inst'), { recursive: true }); copyFileSync(dst, join(BACKUPS, stamp, 'inst', f.replace(/[\\/]/g, '_'))) }
+        mkdirSync(dirname(dst), { recursive: true })
+        copyFileSync(src, dst)
+      }
+    },
+    verify() { const p = collectProbes(); return (p.plugins.missingInstalled?.length ?? 0) === 0 && (p.plugins.mismatched?.length ?? 0) === 0 },
+  },
 }
 
-/** 修复：备份 → 应用 → 验证 → 失败回滚；写 actions 与 reflections。 */
+/** 学习沉淀：从反思/成功修复生成规则或 playbook 候选（只提案，不直接改策略）。 */
+export function buildRuleCandidates() {
+  const at = nowIso()
+  const cands = []
+  for (const r of readReflections().slice(-20)) cands.push({ at, id: 'reflect-' + r.topic, kind: 'rule-candidate', title: `从反思沉淀：${r.lesson}`, evidence: r.cause, status: 'proposed', requires: '回测+锚集通过后上线' })
+  for (const a of readActions().filter((x) => x.status === 'fixed').slice(-10)) cands.push({ at, id: 'fix-' + a.id, kind: 'playbook-candidate', title: `把 ${a.action} 纳入 ${a.id} 的自动修复`, evidence: a.evidence, status: 'proposed', requires: '基准对比无回归' })
+  const seen = new Set()
+  if (existsSync(CANDIDATES)) for (const l of readFileSync(CANDIDATES, 'utf8').trim().split(/\r?\n/).filter(Boolean)) { try { seen.add(JSON.parse(l).id) } catch {} }
+  const fresh = cands.filter((c) => !seen.has(c.id))
+  if (fresh.length) { try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(CANDIDATES, fresh.map((c) => JSON.stringify(c)).join('\n') + '\n', 'utf8') } catch {} }
+  return { file: CANDIDATES, added: fresh.length, total: seen.size + fresh.length }
+}
+
+/** 运行报告（人可读）：把信号/画像/偏好/效果/自愈/基准/探针汇总成一份 markdown。 */
+export function writeReport(opts = {}) {
+  const p = readProfile()
+  const eff = readEffectReport()
+  const bench = opts.bench ?? scoreBenchmark()
+  const ar = readArchive()
+  const acts = readActions()
+  const refl = readReflections()
+  const pr = opts.probes ?? readProbes()
+  const adopted = ar.filter((r) => r.status === 'adopted').sort((a, b) => b.version - a.version)[0]
+  const candCount = existsSync(CANDIDATES) ? readFileSync(CANDIDATES, 'utf8').trim().split(/\r?\n/).filter(Boolean).length : 0
+  const lines = [
+    '# 自迭代运行报告', '',
+    `- 生成时间：${nowIso()}`,
+    `- 有效信号：${p?.turns ?? 0} 轮；画像：${p?.turns ?? 0} 轮（dominantTask=${p?.dominantTask ?? 'n/a'}）`,
+    `- 偏好条目：${readPreferences().filter((x) => x.status === 'active').length} 条 active`,
+    `- 规则停用：${eff?.disabled?.length ?? 0} 条；效果报告时间：${eff?.at ?? '无'}`,
+    `- 基准分：${bench.value}；adopted 版本：${adopted ? 'v' + adopted.version : '无'}`,
+    `- 自愈动作：${acts.filter((a) => a.status === 'fixed').length} 次修复 / ${acts.filter((a) => a.status === 'failed-rolled-back').length} 次失败回滚 / ${acts.filter((a) => a.status === 'needs-confirm').length} 次待确认`,
+    `- 反思：${refl.length} 条；规则候选：${candCount} 条`,
+    `- 探针：指纹匹配=${pr?.runtime?.fingerprintMatch}；插件缺失=${pr?.plugins?.missingInstalled?.length ?? 0}；open 纠正=${pr?.behavior?.openCorrections ?? 0}；记忆文件=${pr?.memory?.memoryFiles ?? 0}；笔记文件=${pr?.memory?.noteFiles ?? 0}`,
+    '',
+    '## 未完成边界',
+    '- 在线效果需≥20轮真实信号；followUpCalibrated=false（R6 暂不启用）；外部事实仅按需；代码自修改未做（沙箱内补丁留待后续）。',
+  ]
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'self-iteration-report.md'), lines.join('\n') + '\n', 'utf8') } catch {}
+  return lines.join('\n')
+}
+
+/** 修复：备份 → 应用 → 验证 → 失败回滚；写 actions 与 reflections；然后学习沉淀与报告。 */
 export function runSelfHealing(opts = {}) {
   const at = nowIso()
   const stamp = at.replace(/[:.]/g, '-')
-  const candidates = discover(opts)
+  let probes = null
+  try { probes = collectProbes() } catch {}
+  const candidates = discover({ ...opts, probes })
   const actions = []
   let fixed = 0, failed = 0, skipped = 0
   for (const c of candidates) {
@@ -140,14 +242,11 @@ export function runSelfHealing(opts = {}) {
       }
       rolledBack = true
       failed += 1
-      try {
-        appendFileSync(REFLECTIONS, JSON.stringify({ at: nowIso(), topic: c.id, cause: error ?? 'verify-failed', lesson: `修复动作 ${c.fixer} 未通过验证，已回滚`, nextTime: '检查修复前置条件与验证用例，不自动重试' }) + '\n', 'utf8')
-      } catch {}
+      try { appendFileSync(REFLECTIONS, JSON.stringify({ at: nowIso(), topic: c.id, cause: error ?? 'verify-failed', lesson: `修复动作 ${c.fixer} 未通过验证，已回滚`, nextTime: '检查修复前置条件与验证用例，不自动重试' }) + '\n', 'utf8') } catch {}
     } else fixed += 1
     actions.push({ ...base, action: c.fixer, status: verified ? 'fixed' : 'failed-rolled-back', verified, rolledBack, error, backup: backup.map((b) => b.file) })
   }
   for (const a of actions) { try { appendFileSync(ACTIONS, JSON.stringify(a) + '\n', 'utf8') } catch {} }
-  // 被停用的规则写反思（同一规则只记一次）。
   try {
     const eff = opts.effects ?? readEffectReport()
     const existing = new Set(readReflections().map((r) => r.topic))
@@ -156,8 +255,8 @@ export function runSelfHealing(opts = {}) {
       if (!existing.has(topic)) appendFileSync(REFLECTIONS, JSON.stringify({ at: nowIso(), topic, cause: '效果评估未优于基线', lesson: `规则 ${id} 已自动停用`, nextTime: '检查该规则触发条件，恢复前重跑回测' }) + '\n', 'utf8')
     }
   } catch {}
-  // 学习：基准打分 + 归档 + 择优（只有发生修复或尚无档案时才新增版本）。
-  let bench = null, archived = null, adopt = null
+  let learning = null, report = null, bench = null, archived = null, adopt = null
+  try { learning = buildRuleCandidates() } catch {}
   try {
     bench = scoreBenchmark()
     if (fixed > 0 || !readArchive().length) {
@@ -165,7 +264,8 @@ export function runSelfHealing(opts = {}) {
       adopt = adoptBest()
     }
   } catch {}
-  return { at, candidates: candidates.length, fixed, failed, skipped, actions, bench, archived, adopt }
+  try { report = writeReport({ bench, probes }) } catch {}
+  return { at, candidates: candidates.length, fixed, failed, skipped, actions, learning, bench, archived, adopt, report }
 }
 
 if (process.argv[1]?.endsWith('self-heal.mjs')) {

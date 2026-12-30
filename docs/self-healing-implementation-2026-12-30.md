@@ -34,3 +34,13 @@
 - 外部事实监控、沙箱内代码自修改（本轮未做代码自修改）。
 
 当前自迭代成熟度：从 L2 向 L3 迈了一步（有白名单自动修复+回滚+回归+档案），未达 L4。
+
+## 扩展（17:10）：探针、发现泛化、学习沉淀与报告
+
+- `probes.mjs`：六域探针（runtime / config / memory / plugins / behavior / external），写 `probes.json`（最新快照）；runtime 含进程 uptime、磁盘/加载指纹匹配、closeout 新鲜度；plugins 含安装副本缺失/不一致文件；memory 含记忆/笔记文件数；behavior 含工具失败率、重复要求/换题/快速结束/打断计数、open 纠正、回测/效果状态；external 仅占位（按需抓取，不自动改）。
+- `self-heal.mjs` 扩展：
+  - discover 接入探针：install-drift（安装副本与源码不一致）、config-missing、memory-missing、closeout-stale、signals-state-dirty、open-corrections、baseline-drift（instructionKind unknown 比例）。
+  - 新增 fixer：`sync-install-copy`（把源码 REQUIRED 文件同步到安装副本，旧文件备份到 backups/<stamp>/inst/，verify 重新采集探针确认一致）、`clean-state`（删除 signals-state.json 里的非会话键）。
+  - 学习沉淀：`buildRuleCandidates()` 从反思与成功修复生成 `rule-candidates.jsonl`（只提案，不直接改策略，requires 回测/锚集）；`writeReport()` 生成 `self-iteration-report.md`（信号/画像/偏好/效果/自愈/基准/探针摘要与未完成边界）。
+- 验证：`npm test` 36/36、不变量通过；生产自愈：候选 3——install-drift 经 sync-install-copy 修复并验证通过；closeout-stale 列为 needs-confirm（收尾记录超 15 分钟未更新，因新宿主尚未完成首轮收尾）；baseline-drift 列为 observe（旧信号缺 instructionKind）；learning added=2；bench value=100；archive v2 candidate（与 adopted v1 同分，未采用）。
+- 仍未做：外部事实自动抓取（仅占位）、沙箱内代码自修改、在线效果≥20轮、候选规则自动上线（只提案）。
