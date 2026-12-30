@@ -29,6 +29,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SECTION = 'self-iteration'
 const SELF_HEAL = join(HERE, '..', 'core', 'lib', 'self-heal.mjs')
 const INSPECT = join(HERE, '..', 'core', 'lib', 'inspect.mjs')
+const EXTERNAL = join(HERE, '..', 'core', 'lib', 'external.mjs')
 
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
@@ -146,6 +147,19 @@ export function apply(ctx, config = {}) {
     try { inspectTimer.unref?.() } catch {}
   }
 
+  // G6 外部事实：只读监控（默认 6 小时，默认无配置不联网），子进程执行。
+  let externalTimer = null
+  if (cfg.external !== false) {
+    const ms = Math.max(60000, Number(cfg.externalIntervalMs ?? 6 * 60 * 60000))
+    externalTimer = setInterval(() => {
+      try {
+        const child = spawn(process.execPath, [EXTERNAL], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        child.on('error', () => {})
+      } catch {}
+    }, ms)
+    try { externalTimer.unref?.() } catch {}
+  }
+
   if (typeof ctx?.systemPrompt?.section === 'function') {
     ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
   }
@@ -153,7 +167,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx?.on !== 'function') return
   try {
     ctx.on('dispose', () => {
-      try { if (inspectTimer) clearInterval(inspectTimer) } catch {}
+      try { if (inspectTimer) clearInterval(inspectTimer); if (externalTimer) clearInterval(externalTimer) } catch {}
       markClean()
     })
   } catch {}

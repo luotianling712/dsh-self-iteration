@@ -43,3 +43,17 @@ test('空闲期 closeout 不判 stale（无近期有效信号时宽限）', () =
   assert.equal(typeof p.runtime.memMB, 'number')
   assert.equal(typeof p.runtime.activeResources, 'number')
 })
+
+test('外部事实监控：默认空配置不联网；同 URL 内容变化可检出', async () => {
+  const { checkExternal } = await import('../packages/core/lib/external.mjs')
+  const empty = await checkExternal({ fetchImpl: async () => { throw new Error('must not fetch') }, targets: [] })
+  assert.equal(empty.note, 'no-targets')
+  let body = 'v1'
+  const fake = async () => ({ ok: true, text: async () => body })
+  const a = await checkExternal({ fetchImpl: fake, targets: [{ id: 'doc', url: 'https://example.com/x' }] })
+  assert.equal(a.note, 'no-change')
+  body = 'v2'
+  const b = await checkExternal({ fetchImpl: fake, targets: [{ id: 'doc', url: 'https://example.com/x' }] })
+  assert.equal(b.note, 'changes-detected')
+  assert.ok(b.changes.some((c) => c.id === 'doc' && c.changed))
+})
