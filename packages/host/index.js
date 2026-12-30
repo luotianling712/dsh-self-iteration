@@ -34,6 +34,44 @@ const EXTERNAL = join(HERE, '..', 'core', 'lib', 'external.mjs')
 const CI_WATCH = join(HERE, '..', 'core', 'lib', 'ci-watch.mjs')
 const WEEKLY_REVIEW = join(HERE, '..', 'core', 'lib', 'weekly-review.mjs')
 
+/**
+ * 解析收尾子进程输出：区分四种结局，别把「被打断」写进失败。
+ * - ok：机检通过
+ * - failed：机检真红（输出完整可解析、ok=false）
+ * - interrupted：收尾子进程被宿主退出/重启打断，stdout 不完整。这类记录原样记 failed 会污染
+ *   失败率并触发「收尾未通过」告警；2026-12-31 在重启窗口附近观察到 4 条这种误记（假设 hyp-62325ac166）。
+ * - parse-error：进程正常退出（code 0）却拿不到 JSON，属真异常，仍记失败。
+ */
+export function parseCloseoutResult(out, meta = {}) {
+  const text = String(out ?? '')
+  try {
+    const r = JSON.parse(text.slice(text.indexOf('{')))
+    const failed = !r.ok
+    return {
+      outcome: failed ? 'failed' : 'ok',
+      failed,
+      proactiveExit: r.proactiveExit ?? (failed ? 2 : 0),
+      correctionsOpen: r.correctionsOpen ?? 0,
+      severity: r.severity ?? null,
+      tail: (r.issues ?? []).join('；').slice(-1500),
+    }
+  } catch (err) {
+    const normalExit = meta.code === 0
+    return {
+      outcome: normalExit ? 'parse-error' : 'interrupted',
+      failed: normalExit,
+      proactiveExit: normalExit ? 2 : 0,
+      correctionsOpen: 0,
+      severity: null,
+      tail: (normalExit
+        ? '收尾检查器输出不可解析（进程正常退出却无 JSON，属真异常）：'
+        : '收尾被打断：子进程在宿主退出/重启时终止，stdout 不完整（非机检红）：')
+        + String(err?.message ?? err).slice(0, 160)
+        + `（code=${meta.code ?? 'null'} signal=${meta.signal ?? 'null'}）`,
+    }
+  }
+}
+
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
 // 用于把「画像 → 本轮策略」接到注入里；拿不到输入时退化为纯画像规则。
@@ -267,7 +305,7 @@ export function apply(ctx, config = {}) {
     let out = ''
     child.stdout?.on('data', (d) => { out = (out + d.toString()).slice(-16000) })
     child.on('error', () => {})
-    child.on('close', () => {
+    child.on('close', (code, signal) => {
       // 学习闭环：每 5 轮重建一次习惯画像（节流，避免每轮扫全部信号）
       try {
         profileCache.turns += 1
@@ -281,22 +319,8 @@ export function apply(ctx, config = {}) {
           profileCache.at = Date.now()
         }
       } catch {}
-      let failed = true
-      let proactiveExit = 1
-      let correctionsOpen = 0
-      let tail = ''
-      let severity = null
-      try {
-        const j = out.slice(out.indexOf('{'))
-        const r = JSON.parse(j)
-        failed = !r.ok
-        proactiveExit = r.proactiveExit
-        correctionsOpen = r.correctionsOpen
-        severity = r.severity
-        tail = (r.issues ?? []).join('；').slice(-1500)
-      } catch (err) {
-        tail = '收尾检查器输出不可解析：' + String(err?.message ?? err).slice(0, 160)
-      }
+      const res = parseCloseoutResult(out, { code, signal })
+      const correctionsOpen = res.correctionsOpen
       let corr = { added: 0, open: correctionsOpen }
       try { corr = record({ ledger: join(dir, 'corrections.jsonl'), sessionId: session?.id }) } catch {}
       // 新纠正同步进偏好记忆层；再评估规则效果（命中后同类纠正是否下降，无改善则停用）。
@@ -306,13 +330,16 @@ export function apply(ctx, config = {}) {
       const rec = {
         at: Date.now(),
         cwd,
-        proactiveExit,
-        failed,
+        outcome: res.outcome,
+        exitCode: code ?? null,
+        signal: signal ?? null,
+        proactiveExit: res.proactiveExit,
+        failed: res.failed,
         correctionsAdded: corr.added,
         correctionsOpen: corr.open,
-        severity,
+        severity: res.severity,
         coreFingerprint: LOADED_FINGERPRINT,
-        tail,
+        tail: res.tail,
       }
       try { appendFileSync(join(dir, 'closeout.jsonl'), JSON.stringify(rec) + '\n') } catch {}
       // 记录先写；效果评估与自愈放在记录之后，自愈用独立子进程跑，不阻塞宿主事件循环。

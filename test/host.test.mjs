@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 // 测试不得写生产数据：data-dir.mjs 在 import 时读 env，必须先设 env 再动态 import host。
 process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-host-data-'))
-const { apply, statusText } = await import('../packages/host/index.js')
+const { apply, statusText, parseCloseoutResult } = await import('../packages/host/index.js')
 
 async function waitFor(file, ms = 15000) {
   const until = Date.now() + ms
@@ -46,6 +46,28 @@ test('turn/end 异步跑机检并写入 closeout.jsonl', async () => {
   const rec = JSON.parse(txt.split('\n').pop())
   assert.equal(typeof rec.proactiveExit, 'number')
   assert.equal(typeof rec.correctionsOpen, 'number')
+  assert.ok(['ok', 'failed', 'interrupted', 'parse-error'].includes(rec.outcome), 'closeout 记录必须带 outcome')
+})
+
+test('收尾输出解析：真红记 failed，被打断不记 failed，正常退出无 JSON 记 parse-error', () => {
+  const ok = parseCloseoutResult(JSON.stringify({ ok: true, proactiveExit: 0, correctionsOpen: 0, severity: { pass: 3, blocking: 0, advisory: 0, skipped: 0 } }), { code: 0 })
+  assert.equal(ok.outcome, 'ok')
+  assert.equal(ok.failed, false)
+  const red = parseCloseoutResult(JSON.stringify({ ok: false, proactiveExit: 2, correctionsOpen: 1, severity: { pass: 1, blocking: 1, advisory: 0, skipped: 0 }, issues: ['机检 host-fingerprint'] }), { code: 2 })
+  assert.equal(red.outcome, 'failed')
+  assert.equal(red.failed, true)
+  assert.equal(red.proactiveExit, 2)
+  assert.equal(red.correctionsOpen, 1)
+  // 宿主退出/重启把收尾子进程杀掉：stdout 截断且进程非 0 退出 → interrupted，不得算作机检红
+  const cut = parseCloseoutResult('{\n  "ok": true,\n  "checkedAt": "2026-', { code: 1, signal: null })
+  assert.equal(cut.outcome, 'interrupted')
+  assert.equal(cut.failed, false)
+  assert.equal(cut.proactiveExit, 0)
+  assert.match(cut.tail, /非机检红/)
+  // 进程正常退出却拿不到 JSON → 真异常，仍记失败
+  const broken = parseCloseoutResult('boom', { code: 0 })
+  assert.equal(broken.outcome, 'parse-error')
+  assert.equal(broken.failed, true)
 })
 
 test('撤销通道与收尾检查器可独立运行且可审计', async () => {
