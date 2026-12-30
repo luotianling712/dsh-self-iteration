@@ -14,7 +14,7 @@ import { enqueueCandidate, toCriterionSample } from './fuzz-to-propose.mjs'
 import { buildCases } from './invariant-fuzz.mjs'
 import { propose } from './propose-criteria.mjs'
 import { judgeWeekly } from './weekly-invariant.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const BASELINE = join(WORKSPACE, 'logs', 'anchors', 'baseline.json')
 const SCHED = join(homedir(), '.dsh', 'storages', 'schedule.json')
@@ -165,7 +165,7 @@ export const DRIFT_SAMPLE = {
     entryCount: 1, favorites: [], handoffSrc: "if (origin === 'subagent') skip()\n",
     tasks: [],
     space: { kinds: ['new', 'new_once', 'session', 'this_session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: ['new', 'new_once', 'this_session'] } },
-    matrixSrc: "import { inputSpace } from './schedule-space.mjs'\ninputSpace()",
+    matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\ninputSpace()",
     tools: [], gateSrc: 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint', baseline: [],
     registry: [], candidates: [], sources: [],
     measure: { indexBytes: 9000, injectedCount: 90, warnings: 2, highSimilar: 5, promptChars: 4000, unknown: 0 },

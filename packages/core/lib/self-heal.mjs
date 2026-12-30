@@ -7,7 +7,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DATA_DIR } from './data-dir.mjs'
-import { REPO_ROOT, WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE, coreFingerprint } from './domains/hub/hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile, buildProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport, evaluateEffects } from './effects.mjs'

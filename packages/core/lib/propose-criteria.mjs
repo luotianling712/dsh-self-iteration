@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { registerCandidate, verifyCandidate } from './anchor-gate.mjs'
 import { allCriteria, compileSpec } from './criteria-dsl.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const HANDOFF_SRC = "if (origin === 'subagent') skip()\n"
 
@@ -26,7 +26,7 @@ export const NEW_SAMPLE = {
     handoffSrc: HANDOFF_SRC,
     tasks: [],
     space: { kinds: ['new', 'new_once', 'session', 'this_session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: ['new', 'new_once', 'this_session'] } },
-    matrixSrc: "import { inputSpace } from './schedule-space.mjs'\ninputSpace()",
+    matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\ninputSpace()",
     tools: [],
     gateSrc: 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint',
     baseline: [],

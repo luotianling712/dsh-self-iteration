@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 export const DATA_DIR =
   process.env.DSH_SELF_ITERATION_DATA_DIR || join(homedir(), '.dsh', 'data', 'dsh-self-iteration')

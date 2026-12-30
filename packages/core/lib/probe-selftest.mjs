@@ -2,10 +2,10 @@
 // 探测器合成回验（S-027）：七类探测器各喂一组「应红」与「应绿」样本，验证判据真的能分正反。
 // 目的：防止探测器变成「当前恰好通过」的纸面绿——判据失效时通过合成样本就能暴露，不依赖真实故障。
 // 全部合成，不碰用户数据。用法：node tools/probe-selftest.mjs [--json]
-import { LIMITS } from './hub-limits.mjs'
+import { LIMITS } from './domains/hub/hub-limits.mjs'
 import { runProbes } from './failure-pattern-probes.mjs'
 import { allCriteria } from './criteria-dsl.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 
 const HANDOFF_GATE_SRC = 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint'
@@ -42,12 +42,12 @@ const RAW_CASES = [
 
   // 3. 假设失效：源码提取失败应红；矩阵仍手写形态表应红；两者都合规应绿。
   { id: 'assumption-invalid', name: '源码提取失败应红', probe: 'assumption-invalid', expectPass: false,
-    ctx: { space: { kinds: [], source: { error: 'asar missing', extracted: [] } }, matrixSrc: "import { inputSpace } from './schedule-space.mjs'\ninputSpace()" } },
+    ctx: { space: { kinds: [], source: { error: 'asar missing', extracted: [] } }, matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\ninputSpace()" } },
   { id: 'assumption-invalid', name: '矩阵手写形态表应红', probe: 'assumption-invalid', expectPass: false,
     ctx: { space: { kinds: ['new', 'new_once', 'session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: [] } }, matrixSrc: "for (const kind of ['new', 'new_once']) {}" } },
   { id: 'assumption-invalid', name: '源码生成形态空间应绿', probe: 'assumption-invalid', expectPass: true,
     ctx: { space: { kinds: ['new', 'new_once', 'session', 'this_session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: ['new', 'new_once', 'this_session'] } },
-      matrixSrc: "import { inputSpace } from './schedule-space.mjs'\nconst space = inputSpace()" } },
+      matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\nconst space = inputSpace()" } },
 
   // 4. 口径漂移：与门限同值且讲同一语义应红；无裸数字应绿；与 0 比较不算阈值。
   { id: 'drift-single-source', name: '阈值裸数字应红', probe: 'drift-single-source', expectPass: false,
@@ -114,7 +114,7 @@ export const REGISTRY_CASES = [
   { probe: 'limit-single-source', expectPass: true, name: '单源取数应绿',
     ctx: { offline: true, toolSources: {
       'hub-limits.mjs': 'export const LIMITS = { indexBytes: 16384 }',
-      'memory-lint.mjs': "import { LIMITS } from './hub-limits.mjs'\nconst BUDGET = { indexBytes: LIMITS.indexBytes }" } } },
+      'memory-lint.mjs': "import { LIMITS } from './domains/hub/hub-limits.mjs'\nconst BUDGET = { indexBytes: LIMITS.indexBytes }" } } },
 ]
 
 export function runRegistrySelftest() {

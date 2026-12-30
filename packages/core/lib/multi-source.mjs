@@ -4,8 +4,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
-import { LIMITS } from './hub-limits.mjs'
-import { liveInjection, runLint } from './hub-metrics.mjs'
+import { LIMITS } from './domains/hub/hub-limits.mjs'
+import { liveInjection, runLint } from './domains/hub/hub-metrics.mjs'
 
 const SUSPECT = join(DATA_DIR, 'suspected-misjudgments.jsonl')
 

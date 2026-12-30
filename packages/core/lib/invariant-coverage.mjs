@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PATTERNS, runProbes } from './failure-pattern-probes.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 
 // 机制面：改动这些就改变运行语义，必须有对应不变量与覆盖用例。

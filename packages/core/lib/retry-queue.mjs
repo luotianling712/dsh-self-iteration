@@ -9,7 +9,7 @@ import { readQueue } from './class-candidates.mjs'
 import { toCriterionSample } from './fuzz-to-propose.mjs'
 import { propose } from './propose-criteria.mjs'
 import { buildCases } from './invariant-fuzz.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
 

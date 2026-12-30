@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { CATEGORIES } from './check-registry.mjs'
 import { PATTERNS } from './failure-pattern-probes.mjs'
 import { allCriteria } from './criteria-dsl.mjs'
-import { CORE_LIB, WORKSPACE } from './hub-metrics.mjs'
+import { CORE_LIB, WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
 const SELFTEST = join(CORE_LIB, 'probe-selftest.mjs')

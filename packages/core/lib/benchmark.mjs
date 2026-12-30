@@ -13,7 +13,7 @@ import { classifyInstruction } from './instruction.mjs'
 import { deriveStrategy } from './strategy.mjs'
 import { readPreferences } from './preferences.mjs'
 import { readProfile } from './profile.mjs'
-import { coreFingerprint } from './hub-metrics.mjs'
+import { coreFingerprint } from './domains/hub/hub-metrics.mjs'
 
 const ARCHIVE = join(DATA_DIR, 'archive.jsonl')
 const BENCH = join(DATA_DIR, 'benchmark.json')

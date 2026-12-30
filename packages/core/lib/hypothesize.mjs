@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 // 复检命令行的工作目录：优先 env，其次当前目录，最后回退到项目仓库（避免从工作区根目录跑时找不到 test/*）。
 function workdirFor(rel) {

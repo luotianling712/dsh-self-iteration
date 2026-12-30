@@ -21,7 +21,7 @@ import { CASES } from './probe-selftest.mjs'
 import { allCriteria, compileSpec } from './criteria-dsl.mjs'
 
 import { ANCHOR_DIR as DIR, REGISTRY_PATH as REGISTRY } from './data-dir.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 const ANCHORS = join(DIR, 'probe-anchors.jsonl')
 const MANIFEST = join(DIR, 'manifest.json')
 const AUDIT = join(DIR, 'audit.jsonl')
@@ -79,7 +79,7 @@ export function freezeAnchors(extra = []) {
       handoffSrc: "if (origin === 'subagent') skip()\n",
       tasks: [],
       space: { kinds: ['new', 'new_once', 'session', 'this_session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: ['new', 'new_once', 'this_session'] } },
-      matrixSrc: "import { inputSpace } from './schedule-space.mjs'\ninputSpace()",
+      matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\ninputSpace()",
       tools: [],
       gateSrc: 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint',
       baseline: [],

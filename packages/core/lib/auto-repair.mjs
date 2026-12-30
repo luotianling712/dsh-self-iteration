@@ -8,7 +8,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const REGISTRY = join(DATA_DIR, 'criteria-registry.json')
 

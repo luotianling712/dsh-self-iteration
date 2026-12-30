@@ -7,7 +7,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { judgeWeekly, WEEKLY_TITLE } from './weekly-invariant.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const SRC = "if (origin === 'subagent') skip()\n"
 const REC = (createdAt = '2026-12-26T15:39:53.319Z') => ({ title: WEEKLY_TITLE, createdAt })

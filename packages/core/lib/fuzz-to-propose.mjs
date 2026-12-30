@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { readQueue } from './class-candidates.mjs'
 import { fuzzJudge } from './invariant-fuzz.mjs'
 import { propose } from './propose-criteria.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 const QUEUE = join(WORKSPACE, 'logs', 'class-candidates.jsonl')
 const SRC = "if (origin === 'subagent') skip()\n"
@@ -17,7 +17,7 @@ const LEGAL_CTX = {
   offline: true,
   tasks: [],
   space: { kinds: ['new', 'new_once', 'session', 'this_session'], source: { extracted: ['new', 'new_once', 'session'], toolLayer: ['new', 'new_once', 'this_session'] } },
-  matrixSrc: "import { inputSpace } from './schedule-space.mjs'\ninputSpace()",
+  matrixSrc: "import { inputSpace } from './domains/dsh/schedule-space.mjs'\ninputSpace()",
   tools: [],
   gateSrc: 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint',
   baseline: [],

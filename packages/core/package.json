@@ -12,8 +12,8 @@
     "./anchor-gate": "./lib/anchor-gate.mjs",
     "./registry": "./lib/registry-meta.mjs",
     "./probes": "./lib/failure-pattern-probes.mjs",
-    "./limits": "./lib/hub-limits.mjs",
-    "./metrics": "./lib/hub-metrics.mjs",
+    "./limits": "./lib/domains/hub/hub-limits.mjs",
+    "./metrics": "./lib/domains/hub/hub-metrics.mjs",
     "./corrections": "./lib/corrections.mjs",
     "./package.json": "./package.json"
   },

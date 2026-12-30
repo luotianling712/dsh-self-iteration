@@ -7,10 +7,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PATTERNS } from './failure-pattern-probes.mjs'
-import { LIMITS } from './hub-limits.mjs'
+import { LIMITS } from './domains/hub/hub-limits.mjs'
 
 import { REGISTRY_PATH } from './data-dir.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 const REGISTRY = REGISTRY_PATH
 
 // 联合条件求值：条件对象 { path, present?, equals?, matches?, minLen?, maxLen? }；字符串等价于「字段存在」。

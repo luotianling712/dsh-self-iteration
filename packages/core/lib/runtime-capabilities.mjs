@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 export function detectCapabilities(opts = {}) {
   const home = opts.home || homedir()

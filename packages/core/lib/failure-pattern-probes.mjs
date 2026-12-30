@@ -9,9 +9,9 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { LIMITS, LIMIT_KIND, ZERO_MARGIN_RATIO } from './hub-limits.mjs'
-import { AUDIT, CORE_LIB, HANDOFF_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './hub-metrics.mjs'
-import { inputSpace } from './schedule-space.mjs'
+import { LIMITS, LIMIT_KIND, ZERO_MARGIN_RATIO } from './domains/hub/hub-limits.mjs'
+import { AUDIT, CORE_LIB, HANDOFF_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './domains/hub/hub-metrics.mjs'
+import { inputSpace } from './domains/dsh/schedule-space.mjs'
 
 const HOME = homedir()
 const STORAGES = join(HOME, '.dsh', 'storages')

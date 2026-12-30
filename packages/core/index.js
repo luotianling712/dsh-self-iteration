@@ -3,5 +3,5 @@
 export { allCriteria, compileSpec, TEMPLATES } from './lib/criteria-dsl.mjs'
 export { auditAnchors, verifyCandidate, registerCandidate, rollbackEntry } from './lib/anchor-gate.mjs'
 export { checkRegistryMeta } from './lib/registry-meta.mjs'
-export { LIMITS, LIMIT_KIND } from './lib/hub-limits.mjs'
+export { LIMITS, LIMIT_KIND } from './lib/domains/hub/hub-limits.mjs'
 export { PATTERNS, runProbes } from './lib/failure-pattern-probes.mjs'

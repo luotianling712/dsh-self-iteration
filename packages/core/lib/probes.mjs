@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { DATA_DIR } from './data-dir.mjs'
-import { REPO_ROOT, WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE, coreFingerprint } from './domains/hub/hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport } from './effects.mjs'
@@ -22,7 +22,13 @@ const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const LIB = dirname(fileURLToPath(import.meta.url))
 // 与 coreFingerprint 同口径：core/lib 下所有 .mjs + host/index.js（改任何模块都能被 install-drift 发现）。
 function requiredFiles() {
-  try { return readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort().map((f) => 'packages/core/lib/' + f).concat(['packages/host/index.js']) } catch { return ['packages/host/index.js'] }
+  try {
+    const walk = (dir, rel) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      if (e.isDirectory()) return walk(join(dir, e.name), rel + e.name + '/')
+      return e.name.endsWith('.mjs') ? ['packages/core/lib/' + rel + e.name] : []
+    })
+    return walk(LIB, '').sort().concat(['packages/host/index.js'])
+  } catch { return ['packages/host/index.js'] }
 }
 
 function hash(f) { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) } catch { return null } }

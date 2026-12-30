@@ -5,7 +5,7 @@
 // 判定只依赖传入参数：entry（调度任务条目）、entryCount、favorites、handoffSrc、sessionInfo（会话目录探测）。
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 
 export const WEEKLY_TITLE = '每周自巡检记忆中枢'

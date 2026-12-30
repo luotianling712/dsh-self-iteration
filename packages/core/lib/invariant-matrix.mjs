@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { inputSpace } from './schedule-space.mjs'
+import { inputSpace } from './domains/dsh/schedule-space.mjs'
 import { judgeWeekly, WEEKLY_TITLE } from './weekly-invariant.mjs'
-import { WORKSPACE } from './hub-metrics.mjs'
+import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
 
 const W = WORKSPACE

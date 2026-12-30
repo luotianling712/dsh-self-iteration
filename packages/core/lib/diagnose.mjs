@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
-import { coreFingerprint } from './hub-metrics.mjs'
+import { coreFingerprint } from './domains/hub/hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProbes } from './probes.mjs'
 import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
