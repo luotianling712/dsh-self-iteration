@@ -10,6 +10,7 @@ import { CORRECTIONS_LEDGER, DATA_DIR } from './data-dir.mjs'
 import { CORE_LIB, WORKSPACE } from './hub-metrics.mjs'
 import { readLedger, listOpen } from './corrections.mjs'
 import { severityOf } from './severity.mjs'
+import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 
 const W = process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
@@ -43,6 +44,29 @@ export async function runCloseout(opts = {}) {
   } catch {
     issues.push('机检输出不可解析（exit ' + proactiveExit + '）')
   }
+  // 数据根整体丢失：不等 30/60 分钟巡检，本轮收尾就判、本轮就修（2026-12-30 家目录被误删的教训：
+  // 当时只报 config-missing，要靠用户提醒才发现根因）。
+  let dataRoot = null
+  try {
+    const dr = detectDataRoot()
+    dataRoot = { present: dr.present, partial: dr.partial, hits: dr.hits, fixable: dr.fixable, mirror: dr.mirrorPath ?? null }
+    if (dr.present) {
+      let repaired = false
+      if (opts.autoRepair !== false && dr.fixable) {
+        const m = restoreFromMirror()
+        const v = verifyRestored()
+        repaired = !!v.ok
+        dataRoot.copied = m.copied
+        dataRoot.skipped = m.skipped
+        dataRoot.verified = v.ok
+      }
+      if (repaired) issues.push('机检 [advisory/self] data-root-lost：已从镜像自动恢复（copied ' + JSON.stringify(dataRoot.copied) + '）')
+      else issues.push('机检 [blocking/self] data-root-lost：' + dr.rootCause)
+    }
+  } catch (e) {
+    dataRoot = { error: String((e && e.message) || e).slice(0, 120) }
+  }
+
   const ledger = opts.ledger || CORRECTIONS_LEDGER
   const open = listOpen(readLedger(ledger))
   for (const r of open) issues.push('未闭环纠正 seq=' + r.seq + '：' + (r.snippet ?? r.cue ?? ''))
@@ -82,6 +106,7 @@ export async function runCloseout(opts = {}) {
     correctionsOpen: open.length,
     recallStrong,
     repairs,
+    dataRoot,
     issues,
   }
 }

@@ -49,6 +49,6 @@
 
 ## 仓库与发布
 
-- 仓库 `F:\deepseek-work\projects\dsh-self-iteration`，remote `https://github.com/luotianling712/dsh-self-iteration.git`（master）。
+- 仓库 `<工作区>/projects/dsh-self-iteration`，remote `https://github.com/luotianling712/dsh-self-iteration.git`（master）。
 - 运行态=安装副本 `~/.dsh/profiles/desktop/node_modules/dsh-self-iteration`（59 个必需文件与源码一致）。
 - 插件代码热重载：`plugin_manager set_plugin` 对 `include:self-iteration` 做 enabled=false → true。

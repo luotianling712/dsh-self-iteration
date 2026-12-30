@@ -2,11 +2,20 @@
 // C 阶段（v4.1）：假设生成请求 + 新类别登记 + 可复跑检查 + 定期复检。
 // 插件内不额外调用模型：由宿主把巡检简报写进 requests.jsonl 并在注入里提示待办；
 // 助手（会话模型）读到简报后产出假设，用 registerHypothesis/registerCheck 落盘，runChecks 定期复检。
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
+import { WORKSPACE } from './hub-metrics.mjs'
+
+// 复检命令行的工作目录：优先 env，其次当前目录，最后回退到项目仓库（避免从工作区根目录跑时找不到 test/*）。
+function workdirFor(rel) {
+  for (const d of [process.env.DSH_SELF_ITERATION_WORKSPACE, process.cwd(), join(WORKSPACE, 'projects', 'dsh-self-iteration')]) {
+    if (d && existsSync(join(d, rel))) return d
+  }
+  return process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd()
+}
 
 export const REQUESTS = join(DATA_DIR, 'requests.jsonl')
 export const HYPOTHESES = join(DATA_DIR, 'hypotheses.jsonl')
@@ -107,11 +116,11 @@ export function runChecks({ only = null } = {}) {
         ok = compare(v, c.op, c.value)
         detail = `${c.pointer}=${JSON.stringify(v)} ${c.op} ${c.value}`
       } else if (c.type === 'command' && /^node (packages|tools)[\\/]/i.test(c.cmd)) {
-        execFileSync(process.execPath, [c.cmd.replace(/^node /, '')], { cwd: process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd(), stdio: 'ignore' })
+        execFileSync(process.execPath, [c.cmd.replace(/^node /, '')], { cwd: workdirFor(c.cmd.replace(/^node /, '')), stdio: 'ignore' })
         ok = true
         detail = 'command exit 0'
       } else if (c.type === 'node-test' && /^test[\\/]/i.test(c.cmd)) {
-        execFileSync(process.execPath, ['--test', c.cmd], { cwd: process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd(), stdio: 'ignore' })
+        execFileSync(process.execPath, ['--test', c.cmd], { cwd: workdirFor(c.cmd), stdio: 'ignore' })
         ok = true
         detail = 'node-test exit 0'
       } else {

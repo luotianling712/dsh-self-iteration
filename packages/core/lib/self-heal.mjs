@@ -16,6 +16,8 @@ import { readBacktestReport, runBacktest } from './backtest.mjs'
 import { scoreBenchmark, archiveVersion, adoptBest, readArchive } from './benchmark.mjs'
 import { collectProbes, readProbes } from './probes.mjs'
 import { checkInvariants, readInvariants } from './invariants.mjs'
+import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
+import { inspectProfile } from './profile-integrity.mjs'
 
 const ACTIONS = join(DATA_DIR, 'actions.jsonl')
 const REFLECTIONS = join(DATA_DIR, 'reflections.jsonl')
@@ -69,8 +71,31 @@ export function discover(opts = {}) {
   // 探针异常：安装副本漂移可自动同步；配置/记忆/宿主状态只给确认项。
   const pl = probes?.plugins ?? {}
   if ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
-  if (probes?.config && probes.config.profilePatch === false) out.push({ id: 'config-missing', kind: 'config', severity: 'high', title: 'profile 配置文件缺失', evidence: 'cordis.patch.yml 不存在', rootCause: 'DSH profile 配置缺失', autoFixable: false, needsConfirm: '检查 DSH profile 配置' })
-  if (probes?.memory && probes.memory.memoryDirExists === false) out.push({ id: 'memory-missing', kind: 'memory', severity: 'medium', title: '记忆目录缺失', evidence: 'memory 目录不存在', rootCause: 'DSH 记忆目录未初始化', autoFixable: false, needsConfirm: '检查记忆中枢/DSH_HOME' })
+  // 配置声明了插件、包里却没装：宿主启动时会把加载不了的条目剪掉并回写配置（2026-12-30 重启后「插件全挂+配置丢失」的根因）。
+  try {
+    const pi = inspectProfile()
+    if (pi.patch && pi.missing.length) out.push({ id: 'profile-packages-missing', kind: 'config', severity: 'high', title: `cordis.patch.yml 声明了 ${pi.missing.length} 个插件，但 profile 的 node_modules 里没装`, evidence: pi.missing.map((m) => `${m.id}:${m.name}`).join(',').slice(0, 300), rootCause: 'profile 包缺失：启动时 import 失败，宿主会剪掉这些配置条目并回写（配置随之丢失）', autoFixable: false, needsConfirm: '从备份家目录补 node_modules，或在该 profile 目录执行 pnpm install' })
+  } catch {}
+  // 数据根整体丢失：记忆=0 + 配置缺失 + 会话空（+ storages 缺）同时出现时收敛成一条根因候选。
+  // 2026-12-30 的教训：只报 config-missing，把「家目录被清空」误诊成「配置没写」，且没有可执行的修复。
+  const dr = detectDataRoot({ probes })
+  if (dr.present || dr.partial) {
+    out.push({
+      id: 'data-root-lost', kind: 'data-health', severity: dr.present ? 'high' : 'medium',
+      title: dr.present
+        ? `数据根整体丢失：记忆 md=${dr.home.memoryMd} / 配置=${dr.home.profilePatch ? '在' : '缺'} / 会话=${dr.home.sessions}（镜像 ${dr.mirrorPath ?? '无'}）`
+        : `数据根疑似受损（${dr.hits}/4 症状，证据不足先观察）`,
+      evidence: JSON.stringify({ home: dr.home, mirror: dr.mirror, symptoms: dr.symptoms }),
+      rootCause: dr.rootCause,
+      autoFixable: dr.fixable,
+      fixer: dr.fixable ? 'restore-home-from-mirror' : undefined,
+      needsConfirm: dr.fixable
+        ? '恢复只补缺失文件、不覆盖新写入；附件默认不搬（需人工确认）'
+        : '设置 DSH_SELF_ITERATION_MIRROR_HOME 或 DATA_DIR/home-mirror.json 指向可用备份家目录',
+    })
+  }
+  if (probes?.config && probes.config.profilePatch === false && !dr.present) out.push({ id: 'config-missing', kind: 'config', severity: 'high', title: 'profile 配置文件缺失', evidence: 'cordis.patch.yml 不存在', rootCause: 'DSH profile 配置缺失', autoFixable: false, needsConfirm: '检查 DSH profile 配置' })
+  if (probes?.memory && probes.memory.memoryDirExists === false && !dr.present) out.push({ id: 'memory-missing', kind: 'memory', severity: 'medium', title: '记忆目录缺失', evidence: 'memory 目录不存在', rootCause: 'DSH 记忆目录未初始化', autoFixable: false, needsConfirm: '检查记忆中枢/DSH_HOME' })
   if (probes?.runtime && probes.runtime.closeoutFresh === false && probes.runtime.closeoutAt) out.push({ id: 'closeout-stale', kind: 'runtime', severity: 'low', title: `收尾记录超过15分钟未更新（${probes.runtime.closeoutAt}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主可能未运行/未触发收尾', autoFixable: false, needsConfirm: '检查宿主是否在运行' })
 
   // signals-state.json 里的非会话键（历史 unknown 残留）
@@ -179,6 +204,12 @@ export const FIXERS = {
     files: [],
     apply() { mkdirSync(BACKUPS, { recursive: true }) },
     verify() { return existsSync(BACKUPS) },
+  },
+  // 数据根整体丢失后的恢复：只补齐镜像里存在、目标里缺失的文件（不覆盖新写入），再按三症状复验。
+  'restore-home-from-mirror': {
+    files: [],
+    apply() { restoreFromMirror() },
+    verify() { return verifyRestored().ok },
   },
   'prune-quarantine': {
     files: ['signals.quarantine.jsonl'],

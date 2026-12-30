@@ -5,7 +5,8 @@
 import { collectProbes } from './probes.mjs'
 import { discover, repairOne, readActions } from './self-heal.mjs'
 import { diagnoseAll } from './diagnose.mjs'
-import { buildBrief, openRequests, requestHypothesis, readHypotheses, attachExperiment } from './hypothesize.mjs'
+import { buildBrief, openRequests, requestHypothesis, readHypotheses, attachExperiment, closeRequest } from './hypothesize.mjs'
+import { planCauses, recordCauses } from './cause-log.mjs'
 import { pickTexts, differenceExperiment } from './experiment.mjs'
 import { detectAnomalies } from './anomaly.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
@@ -84,11 +85,19 @@ export function inspect({ request = true, autoRepair = true } = {}) {
       experiments.push(e.id)
     } catch {}
   }
+  // 原因台账：新候选先自动登记成假设（source=inspect-auto），保证「新发现的原因」不靠用户提醒也留痕；
+  // 只有「自动修不了且 high/medium」的新候选才升级成巡检请求，避免每轮巡检都新开一条待办。
+  const causes = planCauses({ candidates })
+  const causeLog = recordCauses({ candidates })
   let req = null
   const backlog = diag.needsMoreEvidence
-  if (request && !openRequests().length) {
+  if (request && causes.needsModel && !openRequests().length) {
     const brief = buildBrief({ probes, traceStats: traces, candidates, corrections: readCorrections() })
     req = requestHypothesis({ brief, reason: backlog >= 3 ? 'needs-more-evidence-backlog' : 'inspection' })
+  }
+  if (!causes.needsModel && openRequests().length) {
+    // 没有需要模型分析的新原因：把遗留的待办自答关闭，防止待办堆积（本轮之前连续积压 3 条）。
+    for (const r of openRequests()) closeRequest(r.id, 'answered')
   }
 
   const report = {
@@ -103,6 +112,8 @@ export function inspect({ request = true, autoRepair = true } = {}) {
     anomalies: anomalies.deviations ?? [],
     openRequests: openRequests().length,
     requestId: req?.id ?? null,
+    causes: causeLog.recorded,
+    causesRequested: causes.requestable,
   }
   try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'inspect-report.json'), JSON.stringify(report, null, 2), 'utf8') } catch {}
   return report

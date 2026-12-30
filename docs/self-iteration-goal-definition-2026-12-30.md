@@ -60,7 +60,7 @@
 
 ```powershell
 npm test                                   # 59 条
-node packages/core/lib/closeout.mjs --json --workspace F:\deepseek-work
+node packages/core/lib/closeout.mjs --json --workspace <工作区目录>
 node packages/core/lib/inspect.mjs          # 巡检：候选/诊断/自动修/热重载请求
 node packages/core/lib/diagnose.mjs --all   # 竞争假设 + 可执行复现
 node packages/core/lib/experiment.mjs --disable R7 --limit 120

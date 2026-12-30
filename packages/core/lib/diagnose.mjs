@@ -13,6 +13,7 @@ import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.m
 import { readPreferences } from './preferences.mjs'
 import { traceStats } from './trace.mjs'
 import { discover } from './self-heal.mjs'
+import { detectDataRoot } from './data-root.mjs'
 
 export const DIAGNOSTICS = join(DATA_DIR, 'diagnostics.jsonl')
 const hash = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 10)
@@ -38,6 +39,7 @@ function lastCloseout() {
 
 /** 一次性收集诊断所需的 live 证据（只读，全部读盘）。 */
 export function gatherContext() {
+  const probes = readProbes()
   const sig = readSignals(2000)
   const invalid = sig.filter((s) => !isValidSignal(s)).length
   const valid = sig.filter(isValidSignal)
@@ -48,7 +50,8 @@ export function gatherContext() {
   return {
     signals: { total: sig.length, valid: valid.length, invalid },
     unknownKind,
-    probes: readProbes(),
+    probes,
+    dataRoot: (() => { try { return detectDataRoot({ probes }) } catch { return null } })(),
     profile,
     preferences: readPreferences(),
     corrections,
@@ -70,6 +73,7 @@ const PREDICATES = {
   'backtest-failed': () => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'backtest-report.json'), 'utf8')).ok === false } catch { return true } },
   'install-drift': (c) => ((c.probes?.plugins?.missingInstalled?.length ?? 0) + (c.probes?.plugins?.mismatched?.length ?? 0)) > 0,
   'config-missing': (c) => c.probes?.config?.profilePatch === false,
+  'data-root-lost': (c) => !!(c.dataRoot && c.dataRoot.present),
   'memory-missing': (c) => c.probes?.memory?.memoryDirExists === false,
   'closeout-stale': (c) => c.probes?.runtime?.closeoutFresh === false,
   'tool-failures': (c) => c.traces.failureRate > 0.1,
@@ -108,6 +112,18 @@ function buildHypotheses(cand, ctx) {
   } else if (cand.id === 'open-corrections') {
     base.push({ claim: '纠正未落到机制层（口径已写但未执行）', supported: ctx.openCorrections > 0, evidence: [`open=${ctx.openCorrections}`] })
     base.push({ claim: '纠正本身是误判（需撤销通道）', supported: ctx.corrections.some(isMisjudgedCorrection), evidence: ['corrections.jsonl 存在误判标记'] })
+  } else if (cand.id === 'data-root-lost') {
+    const dr = ctx.dataRoot ?? {}
+    base.push({
+      claim: '数据根被整体清空：记忆/配置/会话同时为空，且镜像里有同名数据',
+      supported: !!(dr.present && dr.mirrorViable),
+      evidence: [`${dr.hits ?? 0}/4 症状；镜像=${dr.mirrorPath ?? '无'}；镜像可用=${!!dr.mirrorViable}`],
+    })
+    base.push({
+      claim: '只是单点配置或记忆目录缺失，其余是初始化未完成（不需要整体恢复）',
+      supported: !!(dr.present && !dr.mirrorViable),
+      evidence: [`镜像可用=${!!dr.mirrorViable}；会话数=${dr.home?.sessions ?? '?'}`],
+    })
   } else {
     base.push({ claim: '表层现象由已知机制缺口引起', supported: !!cand.rootCause, evidence: [clip(cand.rootCause)] })
     base.push({ claim: '现象只是观测口径偏差（阈值/采样）', supported: false, evidence: [clip(cand.evidence)] })
