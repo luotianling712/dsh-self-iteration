@@ -7,8 +7,9 @@ import { discover, repairOne, readActions } from './self-heal.mjs'
 import { diagnoseAll } from './diagnose.mjs'
 import { buildBrief, openRequests, requestHypothesis, readHypotheses, attachExperiment } from './hypothesize.mjs'
 import { pickTexts, differenceExperiment } from './experiment.mjs'
+import { detectAnomalies } from './anomaly.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
-import { traceStats } from './trace.mjs'
+import { traceStats, readTraces } from './trace.mjs'
 import { readCorrections } from './profile.mjs'
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,6 +25,22 @@ export function inspect({ request = true, autoRepair = true } = {}) {
   const at = new Date().toISOString()
   const probes = collectProbes()
   const candidates = discover({ probes })
+  // 未预设类别：轨迹分布偏离历史基线也作为候选（不在手写清单里），交给诊断/假设解读。
+  const anomalies = detectAnomalies({ rows: readTraces(500) })
+  if (anomalies.ok) {
+    for (const d of anomalies.deviations) {
+      candidates.push({
+        id: 'anomaly:' + d.metric,
+        kind: 'behavior',
+        severity: 'medium',
+        title: `轨迹偏离基线：${d.metric} 中位 ${d.recent} vs ${d.baseline}（z=${d.z}，${d.direction}）`,
+        evidence: JSON.stringify(d),
+        rootCause: '未知偏离（未预设类别），需假设生成解读',
+        autoFixable: false,
+        needsConfirm: '记录并观察；由假设生成给出解释与检查',
+      })
+    }
+  }
   const diag = diagnoseAll()
   const traces = traceStats(50)
 
@@ -83,6 +100,7 @@ export function inspect({ request = true, autoRepair = true } = {}) {
     reloadRequested,
     reload,
     experiments,
+    anomalies: anomalies.deviations ?? [],
     openRequests: openRequests().length,
     requestId: req?.id ?? null,
   }

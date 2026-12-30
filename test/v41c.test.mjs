@@ -79,3 +79,13 @@ test('轨迹延迟分布：p50/p95/max 数字齐全', async () => {
   assert.equal(typeof t.p95Ms, 'number')
   assert.equal(typeof t.maxMs, 'number')
 })
+
+test('未预设类别：轨迹分布偏离基线被检出（不依赖手写候选清单）', async () => {
+  const { detectAnomalies } = await import('../packages/core/lib/anomaly.mjs')
+  const base = Array.from({ length: 60 }, () => ({ steps: 8, retries: 1, failedCalls: 0, slowestMs: 500 }))
+  const rows = [...base, { steps: 40, retries: 20, failedCalls: 5, slowestMs: 9000 }, { steps: 42, retries: 22, failedCalls: 6, slowestMs: 9500 }]
+  const r = detectAnomalies({ rows, recent: 2, zThreshold: 3 })
+  assert.equal(r.ok, true)
+  assert.ok(r.deviations.length >= 1)
+  assert.ok(r.deviations.some((d) => d.metric === 'steps'))
+})
