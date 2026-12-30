@@ -66,7 +66,7 @@
 
 - 准入（硬条件）：①影子副本中验证（`node --check` + 单测 + 不变量 + 回归集 + 锚集分数）；②修复必须配一条可复跑检查（回填观测面）；③有回滚点；④小步（单文件或单函数粒度）。
 - 流程：影子副本 → 全套验证 → 写生产副本 → 标记「待重启生效」→ 下次启动自检 → 失败自动回滚。
-- 立刻生效不可得：DSH 不热重载 ESM（`host/index.js` 的 `LOADED_FINGERPRINT` 检测），提交后需重启。
+- 生效方式（2026-12-30 实测修正）：插件代码可用 `plugin_manager set_plugin` 对 `include:self-iteration` 做 `enabled=false → true`，同一宿主进程内重新 import 新模块；判据是 `DATA_DIR/apply-marker.json` 的 fingerprint 等于磁盘 `coreFingerprint()`，且注入里「宿主未加载最新代码」消失。重启只在 reload 失败、或改的是 DSH 自身代码时使用。
 - 停机线：同类修复在窗口内超阈值 → 暂停并告警；「修了但未生效」不计入 fixed。
 - 验收：≥3 类真实问题自动修并验证；坏补丁自动回滚；每修补出一条新检查。
 

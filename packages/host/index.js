@@ -1,6 +1,6 @@
 // 自迭代宿主：每轮结束自动跑「机检 + 纠正台账」，并把未闭环状态注入 systemPrompt。
 // 注入 API 依据 memory-hub 用法：ctx.systemPrompt.section({ name, order, text: (context) => string })。
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -127,6 +127,10 @@ export function apply(ctx, config = {}) {
   cfg = config || {}
   const dir = dataDir()
   try { mkdirSync(dir, { recursive: true }) } catch {}
+  // 热重载探针：每次 apply 写一行标记，用来判定 set_plugin 关开是否重新 import 了新模块代码。
+  try {
+    writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'reload-probe-1', fingerprint: coreFingerprint() }), 'utf8')
+  } catch {}
   try { bootstrapPreferences() } catch {}
 
   // v4.1 启动自检：上次进程崩溃且留有未生效补丁 → 自动回滚；正常待重启补丁 → 校验后确认或回滚。

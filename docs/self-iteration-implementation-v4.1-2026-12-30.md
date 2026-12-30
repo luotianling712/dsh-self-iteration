@@ -47,3 +47,9 @@
 - 待重启：宿主仍是 `0cc36b4581e2`，磁盘已是 `4c3e06a183c6`，重启后自动衔接与习惯注入才在进程内生效。
 - 判据口径（用户 2026-12-30 再次强调）：系统 = DSH + 插件 + 助手自身；边界是「用户零干涉」，不是「助手零主动」。助手读简报、登记假设、按准入修代码属系统内执行，不计为依赖人。
 
+## 2026-12-30 21:56 热重载实测（推翻「必须重启」）
+
+- 做法：`plugin_manager set_plugin` 对 `include:self-iteration` 做 `enabled=false` → `true`。
+- 证据：宿主进程 pid 未变（30076），`watchdog.jsonl` 在 13:56:12 新增 boot 行（apply 重跑）；`DATA_DIR/apply-marker.json` 写出只有新代码才有的 `version: reload-probe-1` 与 `fingerprint: f3d827975cda`（等于磁盘 `coreFingerprint()`）；注入里「宿主未加载最新代码」提示消失。
+- 结论：插件代码可热重载，改代码后同步安装副本 + 关开插件即可，不中断会话；重启只在 reload 失败或改 DSH 自身代码时需要。
+- 影响：运行时域的「代码不匹配」修复不再等于重启，可并入自动修复链（巡检发现 mismatch → 写 reload 请求 → 系统内执行关开并校验 marker）。
