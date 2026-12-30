@@ -102,3 +102,20 @@ test('自愈：清理 signals-state 非会话键；生成规则候选与运行�
   assert.ok(existsSync(join(dir, 'self-iteration-report.md')))
   assert.ok(readFileSync(join(dir, 'self-iteration-report.md'), 'utf8').includes('自迭代运行报告'))
 })
+
+test('轮转与候选批准：actions 超窗归档、approved 候选被策略读取', async () => {
+  const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
+  const { rotateLogs, approveCandidates, buildRuleCandidates } = await import('../packages/core/lib/self-heal.mjs')
+  const { deriveStrategy } = await import('../packages/core/lib/strategy.mjs')
+  writeFileSync(join(dir, 'actions.jsonl'), Array.from({ length: 600 }, (_, i) => JSON.stringify({ at: 'x', id: 'a' + i, status: 'observe' })).join('\n') + '\n', 'utf8')
+  const rot = rotateLogs()
+  assert.equal(rot['actions.jsonl'], 100)
+  assert.equal(readFileSync(join(dir, 'actions.jsonl'), 'utf8').trim().split('\n').length, 500)
+  buildRuleCandidates()
+  approveCandidates()
+  const rows = readFileSync(join(dir, 'rule-candidates.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  assert.ok(rows.some((r) => r.kind === 'rule' && r.status === 'approved'))
+  const profile = { turns: 20, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: false, correctionHotspots: {} }
+  const s = deriveStrategy(profile, '继续', { ruleStatus: {}, context: { repeat: true } })
+  assert.ok(s.rules.some((x) => x.includes('重复要求')), JSON.stringify(s.rules))
+})

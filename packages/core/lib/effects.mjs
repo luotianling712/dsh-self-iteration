@@ -82,6 +82,15 @@ export function evaluateEffects(opts = {}) {
       status[id] = { status: 'disabled', since: new Date().toISOString(), reason: `命中${st.hits}次，命中后同类纠正率${st.rate}不低于基线${baseline}` }
     }
   }
+  // 停用规则再评估：最近 10 轮无同类纠正且有足够信号 → 自动恢复（status=active）。
+  const recentSig = signals.slice(-10)
+  const recentStart = recentSig.length ? Date.parse(recentSig[0].at) : 0
+  for (const [id, st] of Object.entries(status)) {
+    if (st?.status !== 'disabled') continue
+    const topics = RULE_TOPICS[id] ?? []
+    const recentCorr = corrections.filter((c) => Number(c.at) > recentStart && topics.some((t) => HOTSPOT_TOPICS[t]?.test(String(c.snippet ?? '')))).length
+    if (recentCorr === 0 && signals.length >= 10) status[id] = { status: 'active', since: new Date().toISOString(), reason: '最近10轮无同类纠正，自动恢复' }
+  }
   saveRuleStatus(status)
   const report = {
     at: new Date().toISOString(),

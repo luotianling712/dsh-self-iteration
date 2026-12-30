@@ -8,12 +8,11 @@ import { spawn } from 'node:child_process'
 import { record } from '../core/lib/corrections.mjs'
 import { WORKSPACE, coreFingerprint } from '../core/lib/hub-metrics.mjs'
 import { CLOSEOUT } from '../core/lib/hub-metrics.mjs'
-import { recordEvent, isSystemUserText } from '../core/lib/signals.mjs'
+import { recordEvent, isSystemUserText, readSignals } from '../core/lib/signals.mjs'
 import { buildProfile } from '../core/lib/profile.mjs'
 import { currentStrategy, strategyText } from '../core/lib/strategy.mjs'
 import { bootstrapPreferences, readPreferences, writePreferences, syncFromCorrections, syncFromUserText } from '../core/lib/preferences.mjs'
 import { recordStrategyHit, evaluateEffects } from '../core/lib/effects.mjs'
-import { runSelfHealing } from '../core/lib/self-heal.mjs'
 import { readCorrections } from '../core/lib/profile.mjs'
 
 export const name = 'dsh-self-iteration'
@@ -21,6 +20,7 @@ export const inject = ['systemPrompt']
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SECTION = 'self-iteration'
+const SELF_HEAL = join(HERE, '..', 'core', 'lib', 'self-heal.mjs')
 
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
@@ -74,10 +74,10 @@ export function statusText(force = false) {
   const parts = []
   if (open > 0) parts.push(`有 ${open} 条用户纠正未闭环（用 session-correction-check --status 查看）`)
   if (closeout?.failed) parts.push(`上一轮收尾机检未通过（exit ${closeout.proactiveExit}）`)
-  // 指纹不一致或缺失：说明写这条记录的进程用的不是磁盘当前代码，改代码尚未生效。
+  // 指纹：用本进程启动时算的 LOADED_FINGERPRINT 与磁盘当前全模块指纹比，不依赖可能迟到的 closeout 记录。
   const diskFingerprint = coreFingerprint()
-  if (closeout && closeout.coreFingerprint !== diskFingerprint) {
-    parts.push(`宿主未加载最新代码（记录指纹 ${closeout.coreFingerprint ?? '缺失'} ≠ 磁盘 ${diskFingerprint}），需重启 DSH 才生效`)
+  if (LOADED_FINGERPRINT !== diskFingerprint) {
+    parts.push(`宿主未加载最新代码（内存 ${LOADED_FINGERPRINT} ≠ 磁盘 ${diskFingerprint}），需重启 DSH 才生效`)
   }
   const sev = closeout?.severity
   // advisory 里含归属其他功能（记忆中枢/工作区/宿主）的越限，要看但不冒充自迭代未闭环。
@@ -88,7 +88,8 @@ export function statusText(force = false) {
   // 自适应策略段：由画像 + 本轮用户输入推出，最多 2 条可行动规则（不注入画像原文）。
   let adaptive = ''
   try {
-    const strat = currentStrategy(learnState.lastUserText)
+    const lastSig = readSignals(1).slice(-1)[0] ?? null
+    const strat = currentStrategy(learnState.lastUserText, { context: { repeat: !!lastSig?.repeatRequest, toolFail: (lastSig?.toolFailures ?? 0) >= 2, openCorr: open > 0 } })
     adaptive = strategyText(strat)
     if (strat) learnState.lastTier = strat.tier
   } catch {}
@@ -145,7 +146,8 @@ export function apply(ctx, config = {}) {
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
     // 效果层：记录本轮命中的策略规则，供后续 1–3 轮同类纠正是否下降的统计使用。
     try {
-      const strat = currentStrategy(learnState.lastUserText)
+      const lastSig = readSignals(1).slice(-1)[0] ?? null
+      const strat = currentStrategy(learnState.lastUserText, { context: { repeat: !!lastSig?.repeatRequest, toolFail: (lastSig?.toolFailures ?? 0) >= 2, openCorr: false } })
       recordStrategyHit({ at: new Date().toISOString(), atMs: Date.now(), sessionId: session?.id, rules: strat.ruleIds ?? [], instruction: strat.instruction ?? 'unknown', task: strat.task ?? 'unknown' })
     } catch {}
 
@@ -191,9 +193,6 @@ export function apply(ctx, config = {}) {
       try {
         if (corr.added > 0) writePreferences(syncFromCorrections(readPreferences(), readCorrections()))
       } catch {}
-      try { evaluateEffects() } catch {}
-      // 自愈：发现（探针/基线/指纹）→诊断→修复→验证→学习；只做白名单可逆动作，失败自动回滚。
-      try { runSelfHealing() } catch {}
       const rec = {
         at: Date.now(),
         cwd,
@@ -206,6 +205,9 @@ export function apply(ctx, config = {}) {
         tail,
       }
       try { appendFileSync(join(dir, 'closeout.jsonl'), JSON.stringify(rec) + '\n') } catch {}
+      // 记录先写；效果评估与自愈放在记录之后，自愈用独立子进程跑，不阻塞宿主事件循环。
+      try { evaluateEffects() } catch {}
+      try { spawn(process.execPath, [SELF_HEAL, '--json'], { cwd, stdio: 'ignore' }).on('error', () => {}) } catch {}
       cache.at = 0 // 让下一轮注入立即反映新状态
       if (rec.failed || rec.correctionsOpen > 0) {
         try {

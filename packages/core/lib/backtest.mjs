@@ -35,7 +35,7 @@ export function runBacktest(opts = {}) {
   const profile = opts.profile ?? readProfile() ?? { turns: 20, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: false, correctionHotspots: {} }
   const counts = { instruction: 0, question: 0, correction: 0, authorization: 0, discussion: 0, unknown: 0 }
   const taskMix = {}
-  let r2Triggered = 0, r2OnExplicitShort = 0, r2OnQuestion = 0, r3Triggered = 0, r7Triggered = 0
+  let r2Triggered = 0, r2OnExplicitShort = 0, r2OnQuestion = 0, r3Triggered = 0, r4Triggered = 0, r5Triggered = 0, r6Triggered = 0, r7Triggered = 0
   const r2Samples = []
   for (const m of msgs) {
     const ins = classifyInstruction(m.text)
@@ -50,6 +50,9 @@ export function runBacktest(opts = {}) {
       if (r2Samples.length < 10) r2Samples.push(m.text.slice(0, 40))
     }
     if (s.ruleIds.includes('R3')) r3Triggered += 1
+    if (s.ruleIds.includes('R4')) r4Triggered += 1
+    if (s.ruleIds.includes('R5')) r5Triggered += 1
+    if (s.ruleIds.includes('R6')) r6Triggered += 1
     if (s.ruleIds.includes('R7')) r7Triggered += 1
   }
   const explicitCount = counts.instruction + counts.authorization
@@ -64,7 +67,11 @@ export function runBacktest(opts = {}) {
     r2OnQuestion,
     r2Samples,
     r3Triggered,
+    r4Triggered,
+    r5Triggered,
+    r6Triggered,
     r7Triggered,
+    r7Rate: +(r7Triggered / Math.max(msgs.length, 1)).toFixed(3),
     taskMix,
     falsePositiveRate,
     threshold: FALSE_POSITIVE_THRESHOLD,

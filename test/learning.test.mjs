@@ -218,3 +218,31 @@ test('隐性信号：换题、重复要求、快速结束、打断', async () =>
   assert.equal(r.recorded.fastEnd, true)
   assert.equal(r.recorded.interrupted, true)
 })
+
+test('策略收紧：指代有上文不算歧义；缺宾语才触发；长提问不注R7；泛化指令不注R3', async () => {
+  const { deriveStrategy } = await import('../packages/core/lib/strategy.mjs')
+  const { classifyInstruction } = await import('../packages/core/lib/instruction.mjs')
+  const profile = { turns: 20, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: false, correctionHotspots: {} }
+  assert.equal(classifyInstruction('将这个问题修复').ambiguous, false)
+  assert.equal(classifyInstruction('帮我弄一下').ambiguous, true)
+  assert.equal(classifyInstruction('这个分类是谁来执行，会不会造成错误').question, true)
+  assert.equal(deriveStrategy(profile, '将这个问题修复', { ruleStatus: {} }).ruleIds.includes('R2'), false)
+  assert.equal(deriveStrategy(profile, '帮我弄一下', { ruleStatus: {} }).ruleIds.includes('R2'), true)
+  const longQ = '按照你的方案修改后，自迭代功能整体上究竟是如何一步一步运行的，请说明'
+  assert.equal(deriveStrategy(profile, longQ, { ruleStatus: {} }).ruleIds.includes('R7'), false)
+  assert.equal(deriveStrategy(profile, '按最优方案做', { ruleStatus: {} }).ruleIds.includes('R3'), false)
+  assert.equal(deriveStrategy(profile, '按最优方案把插件改完并验收', { ruleStatus: {} }).ruleIds.includes('R3'), true)
+})
+
+test('隐藏套件：基准包含 hidden 分，旧档案无 hidden 时被候选接替', async () => {
+  const { runHiddenSuite, scoreBenchmark, archiveVersion, adoptBest } = await import('../packages/core/lib/benchmark.mjs')
+  const profile = { turns: 20, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: false, correctionHotspots: {} }
+  const h = runHiddenSuite(profile)
+  assert.equal(h.score, 1, JSON.stringify(h.failures))
+  const s = scoreBenchmark({ profile })
+  assert.ok(s.hidden && s.hidden.score === 1)
+  const r = archiveVersion({ label: 'hidden', change: 'x', score: s })
+  assert.ok(r.version >= 1)
+  const ad = adoptBest()
+  assert.ok(ad.adopted >= 1)
+})

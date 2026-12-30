@@ -3,8 +3,9 @@
 // 把「日常使用中会遇到什么」变成结构化样本，供 discover 诊断；写 probes.json（最新快照）。
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { DATA_DIR } from './data-dir.mjs'
 import { WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
@@ -15,11 +16,11 @@ import { readBacktestReport } from './backtest.mjs'
 
 export const PROBES_FILE = join(DATA_DIR, 'probes.json')
 const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
-const REQUIRED = [
-  'packages/core/lib/instruction.mjs', 'packages/core/lib/preferences.mjs', 'packages/core/lib/effects.mjs',
-  'packages/core/lib/backtest.mjs', 'packages/core/lib/self-heal.mjs', 'packages/core/lib/benchmark.mjs',
-  'packages/core/lib/probes.mjs', 'packages/host/index.js',
-]
+const LIB = dirname(fileURLToPath(import.meta.url))
+// 与 coreFingerprint 同口径：core/lib 下所有 .mjs + host/index.js（改任何模块都能被 install-drift 发现）。
+function requiredFiles() {
+  try { return readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort().map((f) => 'packages/core/lib/' + f).concat(['packages/host/index.js']) } catch { return ['packages/host/index.js'] }
+}
 
 function hash(f) { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) } catch { return null } }
 function countFiles(dir, filter) { try { return readdirSync(dir, { recursive: true }).filter((f) => filter(String(f))).length } catch { return 0 } }
@@ -42,6 +43,7 @@ export function collectProbes(opts = {}) {
   const notesDir = join(WORKSPACE, 'notes')
   const instRoot = process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(HOME, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration')
   const srcRoot = join(WORKSPACE, 'projects', 'dsh-self-iteration')
+  const REQUIRED = requiredFiles()
   const missingInstalled = REQUIRED.filter((f) => !existsSync(join(instRoot, f)))
   const mismatched = REQUIRED.filter((f) => existsSync(join(srcRoot, f)) && existsSync(join(instRoot, f)) && hash(join(srcRoot, f)) !== hash(join(instRoot, f)))
   const diskFp = coreFingerprint()

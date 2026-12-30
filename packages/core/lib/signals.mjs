@@ -58,6 +58,8 @@ export function classifyTask(text = '', tools = []) {
 
 /** 追问判定：与上一轮用户消息共享足够关键词 → 视为同话题追问（隐性"上轮没答到位"信号）。 */
 export function isFollowUp(prevText = '', curText = '') {
+  // 显式追问标记（继续/还有/然后/那…）直接算追问；其余用二元组重合。
+  if (/^(继续|还有|然后|那|所以|但是|另外|再|还是|接着说|往下|具体|为什么|怎么)/.test(String(curText).trim())) return true
   // 中文没有空格分隔，按空白切词会整句变成一个 token，导致永远判不出追问。
   // 改为：含 CJK 时用字符二元组，其余按空白切词取 ≥2 长度的词。
   const tokens = (s) => {

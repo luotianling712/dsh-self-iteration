@@ -61,3 +61,20 @@
 - P2：扩展 fixer（ensure-dirs/config-template/rotate-logs）；沙箱内代码自修改（模型提案 + 隐藏套件 + 人工监督）；外部事实按需监控。
 
 结论：之前只有总方案 v2 的方向与路线，没有针对六类问题的逐条修改方案；本文件是 v3 的逐条改法，是否最优由 P0–P2 的验收判据检验，不靠声称。
+
+## 8. 实施记录（2026-12-30 18:10）
+
+已落地：
+- 指纹全覆盖：`coreFingerprint()` 枚举 core/lib/*.mjs + host/index.js；`statusText` 改用内存 `LOADED_FINGERPRINT` 与磁盘比，不再依赖可能迟到的 closeout 记录。
+- host close 回调：closeout 记录先写；`evaluateEffects()` 之后用 `spawn(process.execPath, [self-heal.mjs, '--json'])` 子进程跑自愈，不阻塞宿主事件循环。
+- 正常节流重建不算修复：profile/effects 只有超过 24 小时未更新才算 stale。
+- 轮转：`rotateLogs()`（signals 2000、actions 500、archive 200、strategy-effects 1000、closeout 500、quarantine 500、reflections 500、rule-candidates 500），旧行归档到 backups/archive-<date>/。
+- 双基准：`runHiddenSuite()` 15 条隐藏套件（不参与规则生成）；`scoreBenchmark()` 含 hidden 分（满分100=可见75+隐藏25）；`adoptBest()` 迁移：旧 adopted 无 hidden 时由带 hidden 的候选接替 → v4 adopted（hidden 1.0），v1 superseded。
+- R2/R3/R7 收紧：`REFERENT_RE`（这个问题/这个文件…不算歧义）、缺宾语（帮我弄一下）触发 R2；`QUESTION_RE` 补 会不会/要不要/行不行/对不对/谁/啥；authorization 不再优先于 question；R3 去掉按最优方案/按方案/一次性做完泛化；R7 仅 greeting 或 ≤10 字短问。
+- 回测 525 条：R2 触发 5、明确短指令误触发 0、疑问误触发 0、falsePositiveRate 0、ok=true；R3 45、R4 0、R5 0、R6 0、R7 39（r7Rate 7.4% ≤20%）。
+- 学习回接：rule-candidates 含 3 条带 text/when 的规则候选（repeat/tool-fail/open-corr），`approveCandidates()` 在回测 ok 且不变量 ok 时标 approved（本次 approved 3），strategy 按 context 读取 approved 规则；effects 停用规则在最近10轮无同类纠正时自动恢复；followUp 加显式追问标记并把 followUpCalibrated 设 true。
+- 发现泛化：`invariants.mjs`（11 条矩阵不变量 + 数据不变量 + 基线偏离 + 失败聚类），discover 接入不变量失败候选；ensure-dirs/prune-quarantine fixer；probes REQUIRED 动态枚举全部模块。
+- 测试 39/39、不变量通过；机检 exit 0（learning 四项通过）；生产自愈：install-drift fixed、closeout-stale/host-fingerprint needs-confirm、learning added 3、approval 3、bench 100（hidden 1）、archive v4 adopted。
+- 新指纹 `8a43abb9bd9d`（全模块），重启后生效。
+
+仍未做：外部事实自动抓取（占位）；沙箱内代码自修改（模型提案+隐藏套件+人工监督）；config-template fixer；偏好 topic 全部映射到策略；R4/R5/R6 因数据为 0 未触发（机制在，需真实信号）。

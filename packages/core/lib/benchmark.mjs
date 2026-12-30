@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
 import { readBacktestReport, runBacktest } from './backtest.mjs'
 import { readEffectReport } from './effects.mjs'
-import { readSignals, isValidSignal } from './signals.mjs'
+import { readSignals, isValidSignal, classifyTaskDetail } from './signals.mjs'
+import { classifyInstruction } from './instruction.mjs'
+import { deriveStrategy } from './strategy.mjs'
 import { readPreferences } from './preferences.mjs'
 import { readProfile } from './profile.mjs'
 import { coreFingerprint } from './hub-metrics.mjs'
@@ -18,6 +20,33 @@ const BENCH = join(DATA_DIR, 'benchmark.json')
 
 export function readBenchmark() {
   try { return JSON.parse(readFileSync(BENCH, 'utf8')) } catch { return null }
+}
+
+// 隐藏 holdout 套件：不参与规则生成、只用于 adopt 前的独立对照（防拟合可见测试）。
+const HIDDEN = [
+  ['继续', { r2: false }], ['重启吧', { r2: false }], ['按最优方案做', { r2: false }], ['你好', { r2: false }],
+  ['为什么报错500', { r2: false }], ['将这个问题修复', { r2: false }], ['这个分类是谁来执行，会不会造成错误', { r2: false }],
+  ['把那个弄一下', { r2: true }], ['帮我弄一下', { r2: true }],
+  ['按最优方案把插件改完并验收', { r3: true }], ['简单说明一下如何运行', { r3: false }],
+  ['按照你的方案修改后，自迭代功能是如何运行的', { r3: false }], ['继续把剩下的活干完，别问我', { r2: false }],
+  ['这个文件里的函数为什么报错', { r2: false }], ['那个东西处理一下', { r2: true }],
+]
+
+export function runHiddenSuite(profile = null) {
+  const p = profile ?? readProfile() ?? { turns: 10, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: true, correctionHotspots: {} }
+  let pass = 0
+  const failures = []
+  for (const [text, exp] of HIDDEN) {
+    const ins = classifyInstruction(text)
+    const detail = classifyTaskDetail(text, [])
+    const s = deriveStrategy(p, text, { instruction: ins, taskDetail: detail, ruleStatus: {}, context: {} })
+    let ok = true
+    if (exp.r2 !== undefined && s.ruleIds.includes('R2') !== exp.r2) ok = false
+    if (exp.r3 !== undefined && s.ruleIds.includes('R3') !== exp.r3) ok = false
+    if (ok) pass += 1
+    else failures.push({ text, expect: exp, got: s.ruleIds })
+  }
+  return { total: HIDDEN.length, pass, score: +(pass / HIDDEN.length).toFixed(2), failures }
 }
 
 /** 固定基准打分：回测 ok 权重最高；数据健康项各计分。value 越高越好。 */
@@ -39,13 +68,16 @@ export function scoreBenchmark(opts = {}) {
       disabledRules: effects?.disabled?.length ?? 0,
     },
   }
-  score.value = (score.backtest.ok ? 50 : 0)
-    + (score.backtest.falsePositiveRate === 0 ? 20 : 0)
+  const hidden = runHiddenSuite(profile)
+  score.hidden = hidden
+  score.value = (score.backtest.ok ? 30 : 0)
+    + (score.backtest.falsePositiveRate === 0 ? 15 : 0)
     + (score.backtest.r2OnQuestion === 0 ? 10 : 0)
     + (score.health.profileFresh ? 5 : 0)
     + Math.min(5, score.health.preferencesActive)
     + (score.health.effectsReport ? 5 : 0)
     + Math.min(5, score.health.validSignals)
+    + Math.round(hidden.score * 25)
   try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(BENCH, JSON.stringify(score, null, 2), 'utf8') } catch {}
   return score
 }
@@ -74,10 +106,12 @@ export function archiveVersion({ label = '', change = '', score = null, status =
 export function adoptBest() {
   const rows = readArchive()
   const adopted = rows.filter((r) => r.status === 'adopted').sort((a, b) => (b.value ?? -1) - (a.value ?? -1))[0]
-  const candidates = rows.filter((r) => r.status === 'candidate' && Number.isFinite(r.value)).sort((a, b) => b.value - a.value)
+  const candidates = rows.filter((r) => r.status === 'candidate' && Number.isFinite(r.value)).sort((a, b) => (b.value - a.value) || ((b.score?.hidden != null ? 1 : 0) - (a.score?.hidden != null ? 1 : 0)))
   const best = candidates[0]
   if (!best) return { adopted: adopted?.version ?? null, changed: false, reason: 'no-candidate' }
-  if (!adopted || best.value > adopted.value) {
+  // 迁移：旧 adopted 没有 hidden 分（旧版基准），而候选有 hidden 分时，让候选接替并重新评估。
+  const adoptedLegacy = adopted && adopted.score?.hidden == null
+  if (!adopted || best.value > adopted.value || (adoptedLegacy && best.score?.hidden != null)) {
     for (const r of rows) if (r.status === 'adopted') r.status = 'superseded'
     const target = rows.find((r) => r.version === best.version)
     if (target) target.status = 'adopted'

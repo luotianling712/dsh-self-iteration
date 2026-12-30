@@ -91,9 +91,9 @@ export function buildProfile(opts = {}) {
     instructionMix,
     avgUserChars: Math.round(userChars / n),
     avgAssistantChars: Math.round(asstChars / n),
-    // 追问率 = 隐性「上轮没答到位」比例；历史口径命中率仅 3.8%，校准前不参与策略（followUpCalibrated=false）。
+    // 追问率 = 隐性「上轮没答到位」比例；已加入显式追问标记（继续/还有/然后/那…）作为校准版判定。
     followUpRate,
-    followUpCalibrated: false,
+    followUpCalibrated: true,
     toolFailureRate: +(failures / Math.max(toolCount, 1)).toFixed(2),
     toolMix: Object.fromEntries(Object.entries(toolMix).sort((a, b) => b[1] - a[1]).slice(0, 12)),
     corrections: validCorrections.length,

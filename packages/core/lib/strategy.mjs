@@ -3,6 +3,9 @@
 // R1 明确指令不澄清（只是决策，不产生文本）；R2 仅指代不明才先问；R3 工程必实测；
 // R4 近30天风格热点≥2 才注排版；R5 too-verbose 才压缩；R6 校准追问率高才补依据；R7 轻问答直答。
 // 每轮最多 2 条、总长 ≤120 字；无有效画像不注入；停用的规则（rule-status.json）不注入。
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DATA_DIR } from './data-dir.mjs'
 import { classifyTaskDetail } from './signals.mjs'
 import { classifyInstruction } from './instruction.mjs'
 import { readProfile } from './profile.mjs'
@@ -17,8 +20,21 @@ export const RULES = {
   R6: { text: '关键结论的依据一并给出，减少来回', desc: '校准后追问率偏高' },
   R7: { text: '轻问答：直接给答案，不展开流程', desc: '轻问答' },
 }
-const ENGINEERING_RE = /实现|落地|修改|改代码|修复|写代码|提交|发布|验收|部署|重构|排查|接入|升级|迁移|按最优方案|按方案|一次性做完|重做|替换|清理/
+const ENGINEERING_RE = /实现|落地|修改|改代码|修复|写代码|提交|发布|验收|部署|重构|排查|接入|升级|迁移|重做|替换|清理/
 const ENGINEERING_TASKS = ['dsh-plugin', 'ops', 'dlsite-translation']
+
+// 已批准的候选规则（来自 rule-candidates.jsonl，经隐藏套件/回测通过后标 approved）；按本轮上下文条件触发。
+function approvedRules(context = {}) {
+  try {
+    const f = join(DATA_DIR, 'rule-candidates.jsonl')
+    if (!existsSync(f)) return []
+    const rows = []
+    for (const l of readFileSync(f, 'utf8').trim().split(/\r?\n/).filter(Boolean)) { try { rows.push(JSON.parse(l)) } catch {} }
+    return rows.filter((r) => r.status === 'approved' && r.text && (
+      (r.when === 'repeat' && context.repeat) || (r.when === 'tool-fail' && context.toolFail) || (r.when === 'open-corr' && context.openCorr)
+    )).map((r) => r.text)
+  } catch { return [] }
+}
 
 /** 纯函数：画像 + 本轮输入 → 策略（规则 id 与文本）。 */
 export function deriveStrategy(profile, userText = '', opts = {}) {
@@ -56,12 +72,17 @@ export function deriveStrategy(profile, userText = '', opts = {}) {
   if (Number(hotspots.style ?? 0) >= 2) candidates.push(['R4', '近30天风格纠正≥2'])
   if (p.verbosityHint === 'too-verbose') candidates.push(['R5', '画像判 too-verbose'])
   if (p.followUpCalibrated && Number(p.followUpRate) >= 0.15 && engineering) candidates.push(['R6', '校准后追问率偏高'])
-  if (base.tier === 'light' && (ins.question || ins.greeting)) candidates.push(['R7', '轻问答'])
+  if (base.tier === 'light' && (ins.greeting || (ins.question && text.length <= 10))) candidates.push(['R7', '轻问答'])
   const disabled = opts.ruleStatus ?? loadRuleStatus()
   const chosen = candidates.filter(([id]) => disabled?.[id]?.status !== 'disabled').slice(0, 2)
   base.ruleIds = chosen.map(([id]) => id)
   base.rules = chosen.map(([id]) => RULES[id].text).filter(Boolean)
   base.reasons = Object.fromEntries(chosen.map(([id, why]) => [id, why]))
+  // 学习回接：已批准的候选规则在上下文条件满足时追加（总数仍 ≤2 条）。
+  for (const extra of approvedRules(opts.context ?? {})) {
+    if (base.rules.length >= 2) break
+    if (!base.rules.includes(extra)) base.rules.push(extra)
+  }
   return base
 }
 

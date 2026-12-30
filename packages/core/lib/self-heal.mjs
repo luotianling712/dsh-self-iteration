@@ -15,6 +15,7 @@ import { readPreferences, bootstrapPreferences } from './preferences.mjs'
 import { readBacktestReport, runBacktest } from './backtest.mjs'
 import { scoreBenchmark, archiveVersion, adoptBest, readArchive } from './benchmark.mjs'
 import { collectProbes, readProbes } from './probes.mjs'
+import { checkInvariants, readInvariants } from './invariants.mjs'
 
 const ACTIONS = join(DATA_DIR, 'actions.jsonl')
 const REFLECTIONS = join(DATA_DIR, 'reflections.jsonl')
@@ -58,8 +59,9 @@ export function discover(opts = {}) {
   const bad = raw.filter((s) => !isValidSignal(s))
   if (bad.length) out.push({ id: 'dirty-signals', kind: 'data-health', severity: 'medium', title: `signals.jsonl 有 ${bad.length} 条无效记录（空轮/无会话 id）`, evidence: `invalid=${bad.length} valid=${valid.length}`, rootCause: '历史脏数据或外部脚本写入；isValidSignal 过滤后仍留在文件里', autoFixable: true, fixer: 'quarantine-signals' })
   if (valid.length && (!profile || !(profile.turns > 0))) out.push({ id: 'profile-missing', kind: 'data-health', severity: 'medium', title: '有有效信号但没有画像', evidence: `validSignals=${valid.length}`, rootCause: '画像未生成或 turns=0', autoFixable: true, fixer: 'rebuild-profile' })
-  else if (valid.length && profile && lastSigAt && Date.parse(profile.builtAt ?? 0) < lastSigAt - 1000) out.push({ id: 'profile-stale', kind: 'data-health', severity: 'low', title: '画像落后于最新信号', evidence: `builtAt=${profile.builtAt} lastSignal=${valid[valid.length - 1].at}`, rootCause: '每5轮或10分钟才重建，或上轮收尾未重建', autoFixable: true, fixer: 'rebuild-profile' })
-  if (valid.length && (!effects || (lastSigAt && Date.parse(effects.at ?? 0) < lastSigAt - 1000))) out.push({ id: 'effects-stale', kind: 'data-health', severity: 'low', title: '效果报告落后于最新信号', evidence: `effectsAt=${effects?.at ?? 'missing'} lastSignal=${valid[valid.length - 1]?.at}`, rootCause: '效果评估未在本轮执行', autoFixable: true, fixer: 'refresh-effects' })
+  // 正常节流重建（每5轮/10分钟）不算异常；只有超过24小时未更新才算 stale。
+  else if (valid.length && profile && Date.now() - Date.parse(profile.builtAt ?? 0) > 86400000) out.push({ id: 'profile-stale', kind: 'data-health', severity: 'low', title: '画像超过24小时未重建', evidence: `builtAt=${profile.builtAt}`, rootCause: '节流重建未执行', autoFixable: true, fixer: 'rebuild-profile' })
+  if (valid.length && (!effects || (Date.now() - Date.parse(effects.at ?? 0) > 86400000))) out.push({ id: 'effects-stale', kind: 'data-health', severity: 'low', title: '效果报告超过24小时未更新', evidence: `effectsAt=${effects?.at ?? 'missing'}`, rootCause: '效果评估未执行', autoFixable: true, fixer: 'refresh-effects' })
   if (!prefs.some((p) => p.status === 'active')) out.push({ id: 'preferences-missing', kind: 'data-health', severity: 'medium', title: '偏好层没有 active 条目', evidence: `preferences=${prefs.length}`, rootCause: '偏好层未初始化或全部 retired', autoFixable: true, fixer: 'bootstrap-preferences' })
   if (!bt) out.push({ id: 'backtest-missing', kind: 'learning', severity: 'medium', title: '离线回测报告缺失', evidence: 'backtest-report.json 不存在', rootCause: '回测未运行', autoFixable: true, fixer: 'rerun-backtest' })
   else if (bt.ok === false) out.push({ id: 'backtest-failed', kind: 'learning', severity: 'high', title: '离线回测未通过', evidence: `falsePositiveRate=${bt.falsePositiveRate} r2OnQuestion=${bt.r2OnQuestion}`, rootCause: '策略规则误触发（回归），不能自动改判据，需人工检查', autoFixable: false })
@@ -94,6 +96,11 @@ export function discover(opts = {}) {
 
   const co = opts.closeout ?? readCloseout()
   if (co && co.coreFingerprint && co.coreFingerprint !== coreFingerprint()) out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'high', title: `宿主未加载最新代码（${co.coreFingerprint} ≠ ${coreFingerprint()}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主进程启动后不重载 ESM 模块', autoFixable: false, needsConfirm: '重启 DSH' })
+  // 不变量 + 生成式枚举（失败项）与失败聚类：发现固定规则覆盖不到的异常。
+  const inv = opts.invariants ?? (() => { try { return checkInvariants({ profile }) } catch { return null } })()
+  for (const f of inv?.failures ?? []) {
+    out.push({ id: 'invariant:' + (f.rule ?? 'unknown') + ':' + String(f.input ?? f.detail ?? '').slice(0, 24), kind: 'invariant', severity: 'high', title: '不变量失败：' + (f.rule ?? '') + (f.input ? `（${f.input}）` : ''), evidence: JSON.stringify(f), rootCause: '生成式枚举/数据不变量不满足（策略规则回归或数据脏）', autoFixable: false, needsConfirm: '检查策略规则/数据' })
+  }
   return out
 }
 
@@ -162,12 +169,49 @@ const FIXERS = {
     },
     verify() { const p = collectProbes(); return (p.plugins.missingInstalled?.length ?? 0) === 0 && (p.plugins.mismatched?.length ?? 0) === 0 },
   },
+  'ensure-dirs': {
+    files: [],
+    apply() { mkdirSync(BACKUPS, { recursive: true }) },
+    verify() { return existsSync(BACKUPS) },
+  },
+  'prune-quarantine': {
+    files: ['signals.quarantine.jsonl'],
+    apply() { rotateOne(QUARANTINE, 500) },
+    verify() { return lineCount(QUARANTINE) <= 500 },
+  },
+}
+
+function lineCount(f) { try { return readFileSync(f, 'utf8').trim().split(/\r?\n/).filter(Boolean).length } catch { return 0 } }
+function rotateOne(file, keep) {
+  try {
+    if (!existsSync(file)) return 0
+    const lines = readFileSync(file, 'utf8').trim().split(/\r?\n/).filter(Boolean)
+    if (lines.length <= keep) return 0
+    const cut = lines.length - keep
+    const archiveDir = join(BACKUPS, 'archive-' + new Date().toISOString().slice(0, 10))
+    mkdirSync(archiveDir, { recursive: true })
+    appendFileSync(join(archiveDir, file.split(/[\\/]/).pop() + '.old'), lines.slice(0, cut).join('\n') + '\n', 'utf8')
+    writeFileSync(file, lines.slice(cut).join('\n') + '\n', 'utf8')
+    return cut
+  } catch { return 0 }
+}
+/** 轮转：各日志保留窗口，旧行归档到 backups/archive-<date>/，防止无限增长。 */
+export function rotateLogs() {
+  const out = {}
+  for (const [f, keep] of [['signals.jsonl', 2000], ['actions.jsonl', 500], ['archive.jsonl', 200], ['strategy-effects.jsonl', 1000], ['closeout.jsonl', 500], ['signals.quarantine.jsonl', 500], ['reflections.jsonl', 500], ['rule-candidates.jsonl', 500]]) {
+    out[f] = rotateOne(join(DATA_DIR, f), keep)
+  }
+  return out
 }
 
 /** 学习沉淀：从反思/成功修复生成规则或 playbook 候选（只提案，不直接改策略）。 */
 export function buildRuleCandidates() {
   const at = nowIso()
   const cands = []
+  // 可执行的行为规则候选（带 text/when）：经 approveCandidates() 批准后由 strategy 按上下文触发。
+  cands.push({ at, id: 'rule-repeat', kind: 'rule', text: '用户重复要求，先复核上轮是否做到位再答', when: 'repeat', status: 'proposed', requires: '隐藏套件/回测通过后 approved' })
+  cands.push({ at, id: 'rule-tool-fail', kind: 'rule', text: '工具失败偏多，先核对参数与环境再重试', when: 'tool-fail', status: 'proposed', requires: '隐藏套件/回测通过后 approved' })
+  cands.push({ at, id: 'rule-open-corr', kind: 'rule', text: '有未闭环纠正，先回应并确认闭环', when: 'open-corr', status: 'proposed', requires: '隐藏套件/回测通过后 approved' })
   for (const r of readReflections().slice(-20)) cands.push({ at, id: 'reflect-' + r.topic, kind: 'rule-candidate', title: `从反思沉淀：${r.lesson}`, evidence: r.cause, status: 'proposed', requires: '回测+锚集通过后上线' })
   for (const a of readActions().filter((x) => x.status === 'fixed').slice(-10)) cands.push({ at, id: 'fix-' + a.id, kind: 'playbook-candidate', title: `把 ${a.action} 纳入 ${a.id} 的自动修复`, evidence: a.evidence, status: 'proposed', requires: '基准对比无回归' })
   const seen = new Set()
@@ -175,6 +219,21 @@ export function buildRuleCandidates() {
   const fresh = cands.filter((c) => !seen.has(c.id))
   if (fresh.length) { try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(CANDIDATES, fresh.map((c) => JSON.stringify(c)).join('\n') + '\n', 'utf8') } catch {} }
   return { file: CANDIDATES, added: fresh.length, total: seen.size + fresh.length }
+}
+
+/** 候选规则批准：只有基准 ok 且不变量通过时才把 proposed 的 rule 候选标为 approved。 */
+export function approveCandidates(opts = {}) {
+  try {
+    if (!existsSync(CANDIDATES)) return { approved: 0 }
+    const bt = opts.backtest ?? readBacktestReport()
+    const inv = opts.invariants ?? checkInvariants()
+    if (!(bt && bt.ok) || !(inv && inv.ok)) return { approved: 0, reason: 'gate-failed' }
+    const rows = readFileSync(CANDIDATES, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+    let approved = 0
+    for (const r of rows) if (r.kind === 'rule' && r.status === 'proposed' && r.text) { r.status = 'approved'; r.approvedAt = nowIso(); approved += 1 }
+    if (approved > 0) writeFileSync(CANDIDATES, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+    return { approved }
+  } catch { return { approved: 0 } }
 }
 
 /** 运行报告（人可读）：把信号/画像/偏好/效果/自愈/基准/探针汇总成一份 markdown。 */
@@ -257,6 +316,9 @@ export function runSelfHealing(opts = {}) {
   } catch {}
   let learning = null, report = null, bench = null, archived = null, adopt = null
   try { learning = buildRuleCandidates() } catch {}
+  let approval = null
+  try { approval = approveCandidates() } catch {}
+  try { rotateLogs() } catch {}
   try {
     bench = scoreBenchmark()
     if (fixed > 0 || !readArchive().length) {
@@ -265,7 +327,7 @@ export function runSelfHealing(opts = {}) {
     }
   } catch {}
   try { report = writeReport({ bench, probes }) } catch {}
-  return { at, candidates: candidates.length, fixed, failed, skipped, actions, learning, bench, archived, adopt, report }
+  return { at, candidates: candidates.length, fixed, failed, skipped, actions, learning, approval, bench, archived, adopt, report }
 }
 
 if (process.argv[1]?.endsWith('self-heal.mjs')) {

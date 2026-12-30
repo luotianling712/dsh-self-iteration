@@ -81,14 +81,13 @@ export const CLOSEOUT = join(HERE, 'closeout.mjs')
 // DSH 宿主进程启动后不会重载 ESM 模块，改磁盘文件对运行中的插件不生效；
 // 没有指纹时这种失效是隐形的——日志里只看到「机检未通过」，看不出真正原因是没重启。
 export function coreFingerprint() {
-  // 只 hash **内容**，不把绝对路径拼进去：源码仓库与安装副本路径不同，
-  // 混入路径会让「同一份代码的两个位置」算出不同指纹，进而误报「需重启」。
-  const files = [
-    ['closeout', join(HERE, 'closeout.mjs')],
-    ['self-check', join(HERE, 'proactive-self-check.mjs')],
-    ['hub-metrics', join(HERE, 'hub-metrics.mjs')],
-    ['host', join(HERE, '..', '..', 'host', 'index.js')],
-  ]
+  // 覆盖全部加载模块：core/lib 下所有 .mjs + host/index.js。只 hash 内容（不混路径），
+  // 改任何模块（含 signals/profile/strategy/self-heal/probes）都会变指纹并提示重启。
+  const files = []
+  try {
+    for (const name of readdirSync(HERE).filter((f) => f.endsWith('.mjs')).sort()) files.push(['lib/' + name, join(HERE, name)])
+  } catch {}
+  files.push(['host', join(HERE, '..', '..', 'host', 'index.js')])
   const h = createHash('sha256')
   for (const [key, f] of files) {
     // 用**内容哈希**而不是 size+mtime：同步安装副本会刷新 mtime，
