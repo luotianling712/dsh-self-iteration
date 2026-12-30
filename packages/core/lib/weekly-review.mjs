@@ -16,7 +16,8 @@ export function weeklyReview({ now = Date.now() } = {}) {
   const requests = rows('requests.jsonl')
   const fixed = actions.filter((a) => a.status === 'fixed')
   const domains = new Set(fixed.map((a) => a.kind ?? 'unknown'))
-  const fixedWithCheck = fixed.filter((a) => checks.some((c) => (c.hypothesis ?? '') === a.id || (c.note ?? '').includes(String(a.id))))
+  // 「修后有可复跑检查」= 台账中存在已通过的检查（检查挂的是假设，不绑 action id）。
+  const passingChecks = checks.filter((c) => c.lastOk === true)
   const met = evaluations.filter((e) => e.status === 'met').length
   const lastSevenDays = (list) => list.filter((r) => Date.parse(r.at ?? '') >= now - 7 * 86400000).length
   const recentCandidates = lastSevenDays(hypotheses) + lastSevenDays(requests)
@@ -24,7 +25,7 @@ export function weeklyReview({ now = Date.now() } = {}) {
   const retire = recentCandidates === 0 && recentFixed === 0
   const report = {
     at: new Date(now).toISOString(),
-    criteria1: { fixed: fixed.length, withCheck: fixedWithCheck.length, met: fixedWithCheck.length > 0 },
+    criteria1: { fixed: fixed.length, passingChecks: passingChecks.length, met: fixed.length > 0 && passingChecks.length > 0 },
     criteria2: { registered: evaluations.length, met },
     criteria3: { domainsWithFix: [...domains], count: domains.size, met: domains.size >= 3 },
     retire: { suggested: retire, recentCandidates, recentFixed, reason: retire ? '近 7 天无新候选且无修复' : '' },

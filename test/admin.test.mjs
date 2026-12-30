@@ -66,7 +66,7 @@ test('周复核：按台账算三条判据与退役建议', () => {
   writeFileSync(join(DATA, 'evaluations.jsonl'), JSON.stringify({ id: 'e1', at, status: 'met' }) + '\n')
   const r = weeklyReview()
   assert.equal(r.criteria1.fixed, 2)
-  assert.equal(r.criteria1.withCheck, 1)
+  assert.equal(r.criteria1.passingChecks, 1)
   assert.equal(r.criteria1.met, true)
   assert.equal(r.criteria2.met, 1)
   assert.equal(r.criteria3.count, 2)
