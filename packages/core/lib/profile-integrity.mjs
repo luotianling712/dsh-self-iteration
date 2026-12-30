@@ -4,14 +4,14 @@
 // 启动时 import 失败、宿主又把配置里加载不了的条目剪掉回写——「插件全挂 + 配置丢失」由此发生。
 // 当时没有任何检查覆盖「配置声明 vs 实际安装」这一层，所以只能等用户报障。本模块把这一层补上。
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 
 export function profileDir() {
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
   const p = process.env.DSH_PROFILE
-  // DSH_PROFILE 既可能是完整路径，也可能只是 profile 名（如 "desktop"）。
-  if (p) return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\') ? p : join(home, 'profiles', p)
+  // DSH_PROFILE 既可能是完整路径，也可能只是 profile 名（如 "desktop"）；绝对路径判定必须跨平台。
+  if (p) return isAbsolute(p) ? p : join(home, 'profiles', p)
   return join(home, 'profiles', 'desktop')
 }
 

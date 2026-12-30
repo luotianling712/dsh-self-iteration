@@ -40,7 +40,7 @@ test('自愈：发现脏信号/缺画像/缺偏好并修复、验证、写台账
     JSON.stringify({ at: '2026-12-30T08:01:00.000Z', sessionId: 's-1', task: 'qa', instructionKind: 'question', userChars: 10, assistantChars: 100, tools: ['pwsh'], toolFailures: 0, followUp: false, durationMs: 1000 }),
   ].join('\n') + '\n', 'utf8')
   const res = runSelfHealing()
-  assert.equal(res.failed, 0)
+  assert.equal(res.failed, 0, JSON.stringify(res.actions.map((a) => a.id + ':' + a.status + ':' + String(a.error ?? '').slice(0, 80))))
   assert.ok(res.fixed >= 4, 'fixed=' + res.fixed + ' actions=' + JSON.stringify(res.actions.map((a) => a.id + ':' + a.status)))
   assert.equal(readSignals(50).length, 1)
   assert.ok(readSignals(50).every((s) => s.sessionId === 's-1'))
@@ -96,7 +96,7 @@ test('自愈：清理 signals-state 非会话键；生成规则候选与运行�
   const dir = process.env.DSH_SELF_ITERATION_DATA_DIR
   writeFileSync(join(dir, 'signals-state.json'), JSON.stringify({ unknown: { events: 1 }, 'session-x': { events: 2 } }), 'utf8')
   const res = runSelfHealing()
-  assert.equal(res.failed, 0)
+  assert.equal(res.failed, 0, JSON.stringify(res.actions.map((a) => a.id + ':' + a.status + ':' + String(a.error ?? '').slice(0, 80))))
   assert.equal(readFileSync(join(dir, 'signals-state.json'), 'utf8').includes('unknown'), false)
   assert.ok(existsSync(join(dir, 'rule-candidates.jsonl')))
   assert.ok(existsSync(join(dir, 'self-iteration-report.md')))
