@@ -47,8 +47,8 @@ function walk(dir, out = []) {
 {
   const wfDir = join(REPO, '.github', 'workflows')
   const wf = existsSync(wfDir) ? readdirSync(wfDir).filter((f) => /\.(yml|yaml)$/.test(f)) : []
-  const hasTest = wf.some((f) => /npm test/.test(readFileSync(join(wfDir, f), 'utf8')))
-  hasTest ? ok('I8 CI 覆盖', `${wf.length} 个 workflow，含 npm test`) : bad('I8 CI 覆盖', '没有 workflow 跑 npm test')
+  const hasTest = wf.some((f) => /npm test|node --test/.test(readFileSync(join(wfDir, f), 'utf8')))
+  hasTest ? ok('I8 CI 覆盖', `${wf.length} 个 workflow，含测试步骤`) : bad('I8 CI 覆盖', '没有 workflow 跑测试')
 }
 
 // I1：工作区 tools 薄包装（仅当工作区存在时检查）

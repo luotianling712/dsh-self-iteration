@@ -116,8 +116,9 @@ export function detectDataRoot({ home = homeDir(), mirror = mirrorHome(), probes
   const hits = [memEmpty, cfgMissing, sessEmpty, wsMissing].filter(Boolean).length
   const m = mirror ? inspectHome(mirror) : null
   const mirrorViable = !!(m && m.exists && (m.memoryMd > 0 || m.sessions > 0 || m.profilePatch))
-  const present = hits >= 3
-  const partial = hits === 2
+  // home 不存在 = DSH 尚未初始化（新装/首次运行），不是「被清空」；不能据此报 data-root-lost。
+  const present = h.exists && hits >= 3
+  const partial = h.exists && hits === 2
   return {
     present,
     partial,
@@ -128,7 +129,9 @@ export function detectDataRoot({ home = homeDir(), mirror = mirrorHome(), probes
     mirrorViable,
     probes: probes ? { memoryFiles: probes.memory?.memoryFiles ?? null, profilePatch: probes.config?.profilePatch ?? null } : null,
     symptoms,
-    rootCause: present
+    rootCause: !h.exists
+      ? `数据根 ${home} 不存在（未初始化或路径不对）`
+      : present
       ? `数据根 ${home} 同时失去记忆/配置/会话（${hits}/4 症状），${mirrorViable ? `镜像 ${mirror} 有同名数据` : '且没有可用镜像'}：判定为家目录被整体清空或删除，而不是单点配置缺失`
       : partial
         ? `数据根疑似受损（${hits}/4 症状），证据不足，先观察不自动修`
