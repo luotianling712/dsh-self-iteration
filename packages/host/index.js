@@ -8,6 +8,9 @@ import { spawn } from 'node:child_process'
 import { record } from '../core/lib/corrections.mjs'
 import { WORKSPACE, coreFingerprint } from '../core/lib/hub-metrics.mjs'
 import { CLOSEOUT } from '../core/lib/hub-metrics.mjs'
+import { recordEvent } from '../core/lib/signals.mjs'
+import { buildProfile } from '../core/lib/profile.mjs'
+import { currentStrategy, strategyText } from '../core/lib/strategy.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -16,6 +19,11 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SECTION = 'self-iteration'
 
 let cfg = {}
+// 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
+// 用于把「画像 → 本轮策略」接到注入里；拿不到输入时退化为纯画像规则。
+const learnState = { lastUserText: '', lastTier: '', strategyHits: 0, strategyTurns: 0 }
+// profile 重建节流：每 5 轮或间隔 10 分钟重建一次，避免每轮扫 300 条信号。
+const profileCache = { at: 0, turns: 0 }
 // 本进程加载代码的指纹（启动时算一次）；与磁盘当前指纹不一致 = 宿主没重载代码。
 const LOADED_FINGERPRINT = coreFingerprint()
 const dataDir = () =>
@@ -27,6 +35,19 @@ function readLast(file) {
     const last = rows[rows.length - 1]
     return last ? JSON.parse(last) : null
   } catch { return null }
+}
+
+// 从事件对象里尽力抽取纯文本（不同 DSH 版本消息结构不同，抽不到就返回空串）。
+function extractText(node, depth = 0) {
+  if (depth > 4 || node == null) return ''
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map((x) => extractText(x, depth + 1)).join(' ')
+  if (typeof node === 'object') {
+    if (typeof node.text === 'string') return node.text
+    if (node.content !== undefined) return extractText(node.content, depth + 1)
+    if (node.message !== undefined) return extractText(node.message, depth + 1)
+  }
+  return ''
 }
 
 function countOpen(ledger) {
@@ -60,7 +81,15 @@ export function statusText(force = false) {
     ? `另有 ${sev.advisory} 项归属其他功能的告警（非自迭代自身）`
     : ''
   if (sevText && !closeout?.failed) parts.push(sevText)
-  const text = parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : ''
+  // 自适应策略段：由画像 + 本轮用户输入推出，最多 2 条可行动规则（不注入画像原文）。
+  let adaptive = ''
+  try {
+    const strat = currentStrategy(learnState.lastUserText)
+    adaptive = strategyText(strat)
+    if (strat) learnState.lastTier = strat.tier
+  } catch {}
+  const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive]
+    .filter(Boolean).join('')
   cache = { at: now, text }
   return text
 }
@@ -77,6 +106,21 @@ export function apply(ctx, config = {}) {
   if (typeof ctx?.on !== 'function') return
 
   ctx.on('session/event', (session, event) => {
+    // 信号采集：每轮的类型/工具/追问/体量，全部落 signals.jsonl（学习习惯的唯一原料）。
+    try {
+      let text = ''
+      let toolName = ''
+      let chars = 0
+      if (event?.type === 'user/message') {
+        text = extractText(event.data?.message ?? event.data ?? '')
+        if (text) learnState.lastUserText = text
+      } else if (event?.type === 'assistant/message') {
+        chars = extractText(event.data?.message ?? event.data ?? '').length
+      } else if (event?.type === 'tool/call') {
+        toolName = event.data?.name ?? ''
+      }
+      recordEvent(session, event, { text, toolName, chars, failed: event?.data?.failed === true })
+    } catch {}
     if (!event || event.type !== 'turn/end') return
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
@@ -91,6 +135,15 @@ export function apply(ctx, config = {}) {
     child.stdout?.on('data', (d) => { out = (out + d.toString()).slice(-16000) })
     child.on('error', () => {})
     child.on('close', () => {
+      // 学习闭环：每 5 轮重建一次习惯画像（节流，避免每轮扫全部信号）
+      try {
+        profileCache.turns += 1
+        if (profileCache.turns >= 5 || Date.now() - profileCache.at > 600000) {
+          buildProfile()
+          profileCache.turns = 0
+          profileCache.at = Date.now()
+        }
+      } catch {}
       let failed = true
       let proactiveExit = 1
       let correctionsOpen = 0

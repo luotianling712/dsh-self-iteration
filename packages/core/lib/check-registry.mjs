@@ -66,6 +66,10 @@ export const CHECK_CLASS = {
   runtimeProbeInspectable: ['structural'],
   replayInspectable: ['structural'],
   recoveryInspectable: ['structural'],
+  // 学习闭环（信号 → 画像 → 策略）
+  learningSignals: ['structural'],
+  learningProfileFresh: ['assumption-invalid'],
+  learningInspectable: ['structural'],
   // 读取失败类（异常兜底项）
   scheduleInspectable: ['structural'],
   growthInspectable: ['structural'],
