@@ -12,6 +12,16 @@ const { repairOne, readActions } = await import('../packages/core/lib/self-heal.
 const { startObservation, tickObservations, isBlacklisted, readObservations } = await import('../packages/core/lib/observe.mjs')
 const { strategyText } = await import('../packages/core/lib/strategy.mjs')
 const { inspect } = await import('../packages/core/lib/inspect.mjs')
+const hyp = await import('../packages/core/lib/hypothesize.mjs')
+
+test('复检只跑单条时不得丢掉其他检查（写回全量）', () => {
+  const a = hyp.registerCheck({ type: 'json-threshold', file: 'inspect-report.json', pointer: 'candidates', op: '<=', value: 9, note: 'a' })
+  const b = hyp.registerCheck({ type: 'command', cmd: 'node packages/core/lib/data-dir.mjs', note: 'b' })
+  assert.equal(hyp.readChecks().length, 2)
+  hyp.runChecks({ only: a.id })
+  assert.equal(hyp.readChecks().length, 2)
+  assert.ok(hyp.readChecks().some((c) => c.id === b.id))
+})
 
 test('自动衔接：可修候选经 repairOne 直接修复并写 actions', () => {
   const cand = { id: 'preferences-missing', kind: 'data-health', severity: 'medium', title: '偏好层无 active', evidence: 'preferences=0', rootCause: '未初始化', autoFixable: true, fixer: 'bootstrap-preferences' }

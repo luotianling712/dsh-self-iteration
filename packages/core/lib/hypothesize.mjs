@@ -83,7 +83,8 @@ function compare(a, op, b) {
 
 /** 复检：json-threshold 读 DATA_DIR 下 json；command 只允许 node packages|tools 前缀（防任意执行）。 */
 export function runChecks({ only = null } = {}) {
-  const checks = readChecks().filter((c) => !only || c.id === only)
+  const all = readChecks()
+  const checks = all.filter((c) => !only || c.id === only)
   const results = []
   for (const c of checks) {
     let ok = false
@@ -98,6 +99,10 @@ export function runChecks({ only = null } = {}) {
         execFileSync(process.execPath, [c.cmd.replace(/^node /, '')], { cwd: process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd(), stdio: 'ignore' })
         ok = true
         detail = 'command exit 0'
+      } else if (c.type === 'node-test' && /^test[\\/]/i.test(c.cmd)) {
+        execFileSync(process.execPath, ['--test', c.cmd], { cwd: process.env.DSH_SELF_ITERATION_WORKSPACE || process.cwd(), stdio: 'ignore' })
+        ok = true
+        detail = 'node-test exit 0'
       } else {
         detail = 'unsupported-check'
       }
@@ -109,7 +114,8 @@ export function runChecks({ only = null } = {}) {
     c.lastRun = new Date().toISOString()
     results.push({ id: c.id, note: c.note, ok, detail })
   }
-  if (checks.length) { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(CHECKS, checks.map((c) => JSON.stringify(c)).join('\n') + '\n', 'utf8') }
+  // 重写全量（含本次未跑的其他检查）：早前只写 filter 结果会把别的检查丢掉。
+  if (checks.length) { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(CHECKS, all.map((c) => JSON.stringify(c)).join('\n') + '\n', 'utf8') }
   return { total: results.length, passed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results }
 }
 
