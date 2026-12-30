@@ -50,11 +50,15 @@ export function collectProbes(opts = {}) {
   const missingInstalled = REQUIRED.filter((f) => !existsSync(join(instRoot, f)))
   const mismatched = REQUIRED.filter((f) => existsSync(join(srcRoot, f)) && existsSync(join(instRoot, f)) && hash(join(srcRoot, f)) !== hash(join(instRoot, f)))
   const diskFp = coreFingerprint()
+  // 内存里真正加载的版本：apply-marker 由插件每次 apply 写；比 closeout（磁盘 hash）更接近真值。
+  const markerFp = (() => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'apply-marker.json'), 'utf8')).fingerprint ?? null } catch { return null } })()
   const probes = {
     at,
     runtime: {
       pid: process.pid, uptimeSec: Math.round(process.uptime()), diskFingerprint: diskFp,
-      loadedFingerprint: closeout?.coreFingerprint ?? null, fingerprintMatch: !!closeout && closeout.coreFingerprint === diskFp,
+      loadedFingerprint: markerFp ?? closeout?.coreFingerprint ?? null,
+      fingerprintMatch: !!(markerFp && markerFp === diskFp),
+      closeoutFingerprintMatch: !!(closeout && closeout.coreFingerprint === diskFp),
       closeoutAt: closeout ? new Date(closeout.at).toISOString() : null,
       lastSignalAt: valid.length ? valid[valid.length - 1].at : null,
       // 空闲期（15 分钟内无有效信号）收尾记录不更新是正常的，不算 stale；否则关机/空闲会持续误报。
@@ -65,7 +69,7 @@ export function collectProbes(opts = {}) {
       memMB: Math.round(process.memoryUsage().rss / 1048576),
       activeResources: typeof process.getActiveResourcesInfo === 'function' ? process.getActiveResourcesInfo().length : null,
       // 内存里真正加载的版本（apply-marker 由插件每次 apply 写；比 closeout 的磁盘 hash 更接近真值）。
-      markerFingerprint: (() => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'apply-marker.json'), 'utf8')).fingerprint ?? null } catch { return null } })(),
+      markerFingerprint: markerFp,
       snapshots: listSnapshots().length,
       pendingRestart: !!readPendingRestart(),
     },
