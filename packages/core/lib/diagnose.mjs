@@ -28,6 +28,7 @@ const LAYERS = {
   invariant: 'strategy',
   rule: 'strategy',
   'playbook-candidate': 'repair',
+  delivery: 'delivery',
 }
 
 function lastCloseout() {

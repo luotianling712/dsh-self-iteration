@@ -73,7 +73,8 @@ export function discover(opts = {}) {
   // 只有源与安装根都存在时才判漂移；CI 里未安装依赖时源/根可能不同步存在，不能误报。
   if (pl.src && pl.installed && ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0)) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
   // CI 红（GitHub Actions）也该被自己发现：ci-watch 写 ci-status.json，巡检据此报候选。
-  if (probes?.runtime?.ciFailing) out.push({ id: 'ci-failing', kind: 'runtime', severity: 'high', title: '远端 CI 最近一次检查未通过', evidence: 'ci-status.json', rootCause: '代码/测试在 GitHub Actions 环境失败（与本地环境差异或真实回归）', autoFixable: false, needsConfirm: '读 Actions annotation 定位失败用例并修（本地 npm test 与 CI 环境差异）' })
+  // CI 属「交付/维护」邻近层，不是运行时使用场景；只记录与告警，不混入运行时自迭代候选。
+  if (probes?.runtime?.ciFailing) out.push({ id: 'ci-failing', kind: 'delivery', severity: 'high', title: '远端 CI 最近一次检查未通过', evidence: 'ci-status.json', rootCause: '代码/测试在 GitHub Actions 环境失败（与本地环境差异或真实回归）', autoFixable: false, needsConfirm: '读 Actions annotation 定位失败用例并修（本地 npm test 与 CI 环境差异）' })
   // 配置声明了插件、包里却没装：宿主启动时会把加载不了的条目剪掉并回写配置（2026-12-30 重启后「插件全挂+配置丢失」的根因）。
   try {
     const pi = inspectProfile()
