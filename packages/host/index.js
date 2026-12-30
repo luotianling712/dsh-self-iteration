@@ -31,6 +31,7 @@ const SECTION = 'self-iteration'
 const SELF_HEAL = join(HERE, '..', 'core', 'lib', 'self-heal.mjs')
 const INSPECT = join(HERE, '..', 'core', 'lib', 'inspect.mjs')
 const EXTERNAL = join(HERE, '..', 'core', 'lib', 'external.mjs')
+const CI_WATCH = join(HERE, '..', 'core', 'lib', 'ci-watch.mjs')
 
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
@@ -175,6 +176,19 @@ export function apply(ctx, config = {}) {
     try { externalTimer.unref?.() } catch {}
   }
 
+  // CI 观察：每 1 小时查一次远端 check-runs（匿名 API；只写状态，不当场修）。
+  let ciTimer = null
+  if (cfg.ciWatch !== false) {
+    const ms = Math.max(600000, Number(cfg.ciWatchIntervalMs ?? 60 * 60000))
+    ciTimer = setInterval(() => {
+      try {
+        const child = spawn(process.execPath, [CI_WATCH], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        child.on('error', () => {})
+      } catch {}
+    }, ms)
+    try { ciTimer.unref?.() } catch {}
+  }
+
   if (typeof ctx?.systemPrompt?.section === 'function') {
     ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
   }
@@ -182,7 +196,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx?.on !== 'function') return
   try {
     ctx.on('dispose', () => {
-      try { if (inspectTimer) clearInterval(inspectTimer); if (externalTimer) clearInterval(externalTimer) } catch {}
+      try { if (inspectTimer) clearInterval(inspectTimer); if (externalTimer) clearInterval(externalTimer); if (ciTimer) clearInterval(ciTimer) } catch {}
       markClean()
     })
   } catch {}

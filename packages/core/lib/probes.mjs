@@ -77,6 +77,8 @@ export function collectProbes(opts = {}) {
       activeResources: typeof process.getActiveResourcesInfo === 'function' ? process.getActiveResourcesInfo().length : null,
       // 内存里真正加载的版本（apply-marker 由插件每次 apply 写；比 closeout 的磁盘 hash 更接近真值）。
       markerFingerprint: markerFp,
+      // CI 观察结果（ci-watch 写 ci-status.json；缺文件视为未知，不误报）
+      ciFailing: (() => { try { const s = JSON.parse(readFileSync(join(DATA_DIR, 'ci-status.json'), 'utf8')); return s && s.ok === false } catch { return false } })(),
       snapshots: listSnapshots().length,
       pendingRestart: !!readPendingRestart(),
     },
