@@ -35,6 +35,15 @@ const CI_WATCH = join(HERE, '..', 'core', 'lib', 'ci-watch.mjs')
 const WEEKLY_REVIEW = join(HERE, '..', 'core', 'lib', 'weekly-review.mjs')
 
 /**
+ * 宿主进程的 process.execPath 是 Electron 可执行文件（DeepSeek Harness.exe），不是 node。
+ * ELECTRON_RUN_AS_NODE 只在 DSH 给工具子进程的环境里出现，User/Machine 级都没设；宿主自身环境
+ * 不一定带它，于是 spawn(process.execPath, [脚本]) 起来的是 GUI 实例：stdout 空、非 node 模式。
+ * 2026-12-31 实测：清空该变量后 exe 跑 closeout.mjs 只吐 Chromium GPU/cache 错误、stdout 空；
+ * 带 1 时同一命令 exit 0、输出完整 JSON。所有子进程一律显式以 node 模式运行，不靠继承。
+ */
+export const CHILD_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+
+/**
  * 解析收尾子进程输出：区分四种结局，别把「被打断」写进失败。
  * - ok：机检通过
  * - failed：机检真红（输出完整可解析、ok=false）
@@ -195,7 +204,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 60 * 60000))
     inspectTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -208,7 +217,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(60000, Number(cfg.externalIntervalMs ?? 6 * 60 * 60000))
     externalTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [EXTERNAL], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        const child = spawn(process.execPath, [EXTERNAL], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -221,7 +230,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(600000, Number(cfg.ciWatchIntervalMs ?? 60 * 60000))
     ciTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [CI_WATCH], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        const child = spawn(process.execPath, [CI_WATCH], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -234,7 +243,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(3600000, Number(cfg.weeklyIntervalMs ?? 7 * 24 * 3600000))
     weeklyTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [WEEKLY_REVIEW], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        const child = spawn(process.execPath, [WEEKLY_REVIEW], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -303,6 +312,8 @@ export function apply(ctx, config = {}) {
       // stderr 必须收：收尾子进程若崩溃（未捕获异常），stdout 为空、exit 1，丢掉 stderr 就只剩
       // 「输出不可解析」这句废话，根因无从查起（2026-12-31 多次误判为「被打断」后改）。
       stdio: ['ignore', 'pipe', 'pipe'],
+      // electron 宿主必须显式以 node 模式起子进程，否则起来的是 GUI 实例（stdout 空）。
+      env: CHILD_ENV,
     })
     let out = ''
     let errOut = ''
@@ -357,7 +368,7 @@ export function apply(ctx, config = {}) {
       try { appendFileSync(join(dir, 'closeout.jsonl'), JSON.stringify(rec) + '\n') } catch {}
       // 记录先写；效果评估与自愈放在记录之后，自愈用独立子进程跑，不阻塞宿主事件循环。
       try { evaluateEffects() } catch {}
-      try { spawn(process.execPath, [SELF_HEAL, '--json'], { cwd, stdio: 'ignore' }).on('error', () => {}) } catch {}
+      try { spawn(process.execPath, [SELF_HEAL, '--json'], { cwd, stdio: 'ignore', env: CHILD_ENV }).on('error', () => {}) } catch {}
       cache.at = 0 // 让下一轮注入立即反映新状态
       if (rec.failed || rec.correctionsOpen > 0) {
         try {

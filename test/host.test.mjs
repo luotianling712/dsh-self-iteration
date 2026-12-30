@@ -6,7 +6,11 @@ import { join } from 'node:path'
 
 // 测试不得写生产数据：data-dir.mjs 在 import 时读 env，必须先设 env 再动态 import host。
 process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-host-data-'))
-const { apply, statusText, parseCloseoutResult } = await import('../packages/host/index.js')
+const { apply, statusText, parseCloseoutResult, CHILD_ENV } = await import('../packages/host/index.js')
+
+test('Electron 宿主的子进程必须显式以 node 模式运行（不靠继承 ELECTRON_RUN_AS_NODE）', () => {
+  assert.equal(CHILD_ENV.ELECTRON_RUN_AS_NODE, '1')
+})
 
 async function waitFor(file, ms = 15000) {
   const until = Date.now() + ms
