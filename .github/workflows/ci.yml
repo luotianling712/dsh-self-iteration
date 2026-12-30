@@ -17,7 +17,18 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Node tests
-        run: npm test
+        run: |
+          set -o pipefail
+          node --test test/*.test.mjs 2>&1 | tee "$RUNNER_TEMP/node-test.log"
+      - name: Test failure summary
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/node-test.log" ]; then
+            MSG=$(tail -c 2500 "$RUNNER_TEMP/node-test.log" | tr '\n' '|' | sed 's/::/[:]/g')
+            echo "::error title=node-test-failure::$MSG"
+          else
+            echo "::error title=node-test-failure::log missing"
+          fi
       - name: Repo invariants
         run: node tools/check-repo-invariants.mjs
       - name: Pack bundle
