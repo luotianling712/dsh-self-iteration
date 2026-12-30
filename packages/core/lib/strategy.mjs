@@ -72,7 +72,9 @@ export function deriveStrategy(profile, userText = '', opts = {}) {
   if (Number(hotspots.style ?? 0) >= 2) candidates.push(['R4', '近30天风格纠正≥2'])
   if (p.verbosityHint === 'too-verbose') candidates.push(['R5', '画像判 too-verbose'])
   if (p.followUpCalibrated && Number(p.followUpRate) >= 0.15 && engineering) candidates.push(['R6', '校准后追问率偏高'])
-  if (base.tier === 'light' && (ins.greeting || (ins.question && text.length <= 10))) candidates.push(['R7', '轻问答'])
+  // 诊断类短问句不算轻问答：实验 exp-5f3224100c 显示 R7 在「为什么报错500」这类上误触发。
+  const diagnosticShort = /报错|错误|异常|失败|崩溃|超时|原因/.test(text)
+  if (base.tier === 'light' && !diagnosticShort && (ins.greeting || (ins.question && text.length <= 10))) candidates.push(['R7', '轻问答'])
   const disabled = opts.ruleStatus ?? loadRuleStatus()
   const chosen = candidates.filter(([id]) => disabled?.[id]?.status !== 'disabled').slice(0, 2)
   base.ruleIds = chosen.map(([id]) => id)

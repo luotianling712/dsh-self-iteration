@@ -167,6 +167,8 @@ test('策略：明确短指令不注入先澄清；指代不明才注入；工�
   assert.equal(eng.ruleIds.includes('R3'), true)
   const light = deriveStrategy(profile, '你好', { ruleStatus: {} })
   assert.equal(light.ruleIds.includes('R7'), true)
+  // R7 收紧：诊断类短问句不注轻问答（实验 exp-5f3224100c 的样本）
+  assert.equal(deriveStrategy(profile, '为什么报错500', { ruleStatus: {} }).ruleIds.includes('R7'), false)
   // 停用规则不注入
   assert.equal(deriveStrategy(profile, '把那个弄一下', { ruleStatus: { R2: { status: 'disabled' } } }).ruleIds.includes('R2'), false)
   // 无有效画像不注入
