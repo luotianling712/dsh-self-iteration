@@ -45,7 +45,7 @@ test('画像层：聚合出任务分布、追问率、纠正热点、详略倾�
   assert.equal(p.turns, 3)
   assert.equal(p.dominantTask, 'qa')
   assert.ok(p.followUpRate > 0.5)
-  assert.equal(correctionHotspots(corrections).ambiguity, 1)
+  assert.equal(correctionHotspots(corrections).objectScope, 1)
   assert.equal(correctionHotspots(corrections).overreach, 1)
   assert.ok(['too-verbose', 'balanced', 'concise-works'].includes(p.verbosityHint))
   assert.ok(existsSync(join(dir, 'profile.json')))
@@ -137,4 +137,69 @@ test('纠正台账：授权指令不误判为纠正，真实纠正仍命中', as
     { seq: 4, text: '为什么你要我提醒才把这个修复' },
   ])
   assert.deepEqual(hits.map((h) => h.seq), [2, 3, 4])
+})
+
+test('指令类型：短指令不是歧义，指代不明才标记 ambiguous', async () => {
+  const { classifyInstruction } = await import('../packages/core/lib/instruction.mjs')
+  for (const t of ['继续', '重启吧', '按最优方案做', '按最优方案执行']) {
+    const r = classifyInstruction(t)
+    assert.equal(r.kind === 'instruction' || r.kind === 'authorization', true, t)
+    assert.equal(r.ambiguous, false, t)
+  }
+  assert.equal(classifyInstruction('把那个弄一下').ambiguous, true)
+  assert.equal(classifyInstruction('把那个弄一下').kind, 'instruction')
+  assert.equal(classifyInstruction('为什么报错500').question, true)
+  assert.equal(classifyInstruction('你好').greeting, true)
+  assert.equal(classifyInstruction('我说的是整体功能运行，不是局部').correction, true)
+  assert.equal(classifyInstruction('按照最优方案执行').ambiguous, false)
+})
+
+test('策略：明确短指令不注入先澄清；指代不明才注入；工程必实测；轻问答直答', async () => {
+  const { deriveStrategy, strategyText } = await import('../packages/core/lib/strategy.mjs')
+  const profile = { turns: 20, verbosityHint: 'balanced', followUpRate: 0, followUpCalibrated: false, correctionHotspots: { ambiguity: 3, overreach: 1 } }
+  for (const t of ['继续', '重启吧', '你好', '为什么报错500']) {
+    const s = deriveStrategy(profile, t, { ruleStatus: {} })
+    assert.equal(s.ruleIds.includes('R2'), false, t)
+  }
+  assert.equal(deriveStrategy(profile, '把那个弄一下', { ruleStatus: {} }).ruleIds.includes('R2'), true)
+  const eng = deriveStrategy(profile, '按最优方案把插件改完并验收', { ruleStatus: {} })
+  assert.equal(eng.tier, 'engineering')
+  assert.equal(eng.ruleIds.includes('R3'), true)
+  const light = deriveStrategy(profile, '你好', { ruleStatus: {} })
+  assert.equal(light.ruleIds.includes('R7'), true)
+  // 停用规则不注入
+  assert.equal(deriveStrategy(profile, '把那个弄一下', { ruleStatus: { R2: { status: 'disabled' } } }).ruleIds.includes('R2'), false)
+  // 无有效画像不注入
+  assert.equal(strategyText(deriveStrategy({ turns: 0 }, '把那个弄一下')).length, 0)
+  // 最多 2 条
+  assert.ok(deriveStrategy(profile, '把那个弄一下', { ruleStatus: {} }).rules.length <= 2)
+})
+
+test('画像热点：已闭环超30天不计、近30天降权、误判剔除', async () => {
+  const { correctionHotspots } = await import('../packages/core/lib/profile.mjs')
+  const now = Date.now()
+  const day = 86400000
+  const h = correctionHotspots([
+    { seq: 1, snippet: '你又自己发挥了', status: 'closed', closedAt: now - 40 * day },
+    { seq: 2, snippet: '你又自己发挥了', status: 'closed', closedAt: now - 2 * day },
+    { seq: 3, snippet: '我说的是 Cockpit', status: 'closed', closedAt: now, note: '授权指令误入台账（非纠正）' },
+    { seq: 4, snippet: '我说的是 Cockpit', status: 'open' },
+  ], now)
+  assert.equal(h.overreach, 0.3)
+  assert.equal(h.objectScope, 1)
+})
+
+test('偏好记忆层：静态偏好只留指针、纠正同步、误判不计、明确偏好可抽取', async () => {
+  const { bootstrapPreferences, readPreferences, syncFromUserText, activePreferences } = await import('../packages/core/lib/preferences.mjs')
+  const rows = bootstrapPreferences({ corrections: [
+    { seq: 1, snippet: '我说了要一次性做完，只要成果，你是没理解我的话吗', status: 'open' },
+    { seq: 2, snippet: '我说过你也是系统的一部分，我不做限制，你自己评判最优解', status: 'closed', note: '授权指令误入台账（非纠正）' },
+  ], now: new Date().toISOString() })
+  assert.ok(rows.length >= 8)
+  assert.ok(activePreferences(rows).some((r) => r.topic === 'pace-once'))
+  assert.ok(rows.some((r) => r.sources.includes('correction:seq=1')))
+  assert.equal(rows.some((r) => r.sources.includes('correction:seq=2')), false)
+  syncFromUserText('以后不要自己发挥，别擅自扩展', { sessionId: 's', seq: 9 })
+  const after = readPreferences()
+  assert.ok(after.some((r) => r.topic === 'no-overreach'))
 })

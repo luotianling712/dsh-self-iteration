@@ -30,6 +30,8 @@ import { recoveryAudit } from './recovery.mjs'
 import { classifyReport } from './severity.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile } from './profile.mjs'
+import { readPreferences } from './preferences.mjs'
+import { readBacktestReport, FALSE_POSITIVE_THRESHOLD } from './backtest.mjs'
 import { WORKSPACE } from './hub-metrics.mjs'
 
 
@@ -421,6 +423,24 @@ try {
   }
 } catch (err) {
   check('learningInspectable', false, 'cannot inspect learning layer: ' + String(err?.message ?? err).slice(0, 80))
+}
+
+// 12. 偏好记忆层与离线回测：偏好条目存在且 active；回测验收「明确指令不被注入先澄清」。
+try {
+  const prefs = readPreferences()
+  const active = prefs.filter((p) => p.status === 'active')
+  check('learningPreferences', active.length > 0, '偏好条目 ' + active.length + ' 条 active（共 ' + prefs.length + ' 条）')
+} catch (err) {
+  check('learningPreferencesInspectable', false, 'cannot inspect preferences: ' + String(err?.message ?? err).slice(0, 80))
+}
+try {
+  const bt = readBacktestReport()
+  const ok = !!(bt && bt.ok && Number(bt.falsePositiveRate) <= FALSE_POSITIVE_THRESHOLD)
+  check('learningBacktest', ok, bt
+    ? '离线回测 ' + bt.total + ' 条：明确指令误触发 ' + bt.r2OnExplicitShort + ' 条（' + (Number(bt.falsePositiveRate) * 100).toFixed(1) + '% ≤5%），疑问误触发 ' + bt.r2OnQuestion + ' 条'
+    : '回测报告缺失：先跑 backtest.mjs')
+} catch (err) {
+  check('learningBacktestInspectable', false, 'cannot inspect backtest: ' + String(err?.message ?? err).slice(0, 80))
 }
 
 const result = { ok: false, checkedAt: new Date().toISOString(), checks, issues }

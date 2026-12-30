@@ -70,6 +70,10 @@ export const CHECK_CLASS = {
   learningSignals: ['structural'],
   learningProfileFresh: ['assumption-invalid'],
   learningInspectable: ['structural'],
+  learningPreferences: ['assumption-invalid', 'drift-single-source'],
+  learningBacktest: ['assumption-invalid'],
+  learningPreferencesInspectable: ['structural'],
+  learningBacktestInspectable: ['structural'],
   // 读取失败类（异常兜底项）
   scheduleInspectable: ['structural'],
   growthInspectable: ['structural'],

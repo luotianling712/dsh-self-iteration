@@ -8,9 +8,12 @@ import { spawn } from 'node:child_process'
 import { record } from '../core/lib/corrections.mjs'
 import { WORKSPACE, coreFingerprint } from '../core/lib/hub-metrics.mjs'
 import { CLOSEOUT } from '../core/lib/hub-metrics.mjs'
-import { recordEvent } from '../core/lib/signals.mjs'
+import { recordEvent, isSystemUserText } from '../core/lib/signals.mjs'
 import { buildProfile } from '../core/lib/profile.mjs'
 import { currentStrategy, strategyText } from '../core/lib/strategy.mjs'
+import { bootstrapPreferences, readPreferences, writePreferences, syncFromCorrections, syncFromUserText } from '../core/lib/preferences.mjs'
+import { recordStrategyHit, evaluateEffects } from '../core/lib/effects.mjs'
+import { readCorrections } from '../core/lib/profile.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -98,6 +101,7 @@ export function apply(ctx, config = {}) {
   cfg = config || {}
   const dir = dataDir()
   try { mkdirSync(dir, { recursive: true }) } catch {}
+  try { bootstrapPreferences() } catch {}
 
   if (typeof ctx?.systemPrompt?.section === 'function') {
     ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
@@ -119,7 +123,12 @@ export function apply(ctx, config = {}) {
         if (event.data?.source?.kind !== 'user') skip = true
         else {
           text = extractText(event.data?.message ?? event.data?.content ?? event.data ?? '')
-          if (text) learnState.lastUserText = text
+          // 交接单/自动交接/记忆自检虽然 source.kind=user，但属于系统生成文本，同样不计入用户信号。
+          if (!text || isSystemUserText(text)) skip = true
+          if (!skip) {
+            learnState.lastUserText = text
+            try { syncFromUserText(text, { sessionId: session?.id, seq: event?.seq }) } catch {}
+          }
         }
       } else if (event?.type === 'assistant/message') {
         chars = extractText(event.data?.message ?? event.data ?? '').length
@@ -133,6 +142,11 @@ export function apply(ctx, config = {}) {
     } catch {}
     if (!event || event.type !== 'turn/end') return
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
+    // 效果层：记录本轮命中的策略规则，供后续 1–3 轮同类纠正是否下降的统计使用。
+    try {
+      const strat = currentStrategy(learnState.lastUserText)
+      recordStrategyHit({ at: new Date().toISOString(), atMs: Date.now(), sessionId: session?.id, rules: strat.ruleIds ?? [], instruction: strat.instruction ?? 'unknown', task: strat.task ?? 'unknown' })
+    } catch {}
 
     // 收尾检查必须跑在**独立子进程**里：closeout 内部用 spawnSync/execFileSync 同步读盘与起子进程，
     // 若在宿主事件循环内调用（即使是 async 包装），仍会同步阻塞主线程十几秒——用户表现为
@@ -172,6 +186,11 @@ export function apply(ctx, config = {}) {
       }
       let corr = { added: 0, open: correctionsOpen }
       try { corr = record({ ledger: join(dir, 'corrections.jsonl'), sessionId: session?.id }) } catch {}
+      // 新纠正同步进偏好记忆层；再评估规则效果（命中后同类纠正是否下降，无改善则停用）。
+      try {
+        if (corr.added > 0) writePreferences(syncFromCorrections(readPreferences(), readCorrections()))
+      } catch {}
+      try { evaluateEffects() } catch {}
       const rec = {
         at: Date.now(),
         cwd,

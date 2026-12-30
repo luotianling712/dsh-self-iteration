@@ -1,64 +1,73 @@
 #!/usr/bin/env node
-// 策略层：用画像 + 本轮输入推断「这轮该怎么服务」，并生成极短的注入策略段。
-// 这一步把「轻档/工程档」从记忆里的文字规则变成可执行机制（原 work-tier-routing 只是描述）。
-// 注入控制在 1-3 行、约 100 字内，避免把省下的 token 又花回去。
-import { classifyTask } from './signals.mjs'
+// 策略层：条件化规则库（R1–R7），宁可不注入也不误注入。
+// R1 明确指令不澄清（只是决策，不产生文本）；R2 仅指代不明才先问；R3 工程必实测；
+// R4 近30天风格热点≥2 才注排版；R5 too-verbose 才压缩；R6 校准追问率高才补依据；R7 轻问答直答。
+// 每轮最多 2 条、总长 ≤120 字；无有效画像不注入；停用的规则（rule-status.json）不注入。
+import { classifyTaskDetail } from './signals.mjs'
+import { classifyInstruction } from './instruction.mjs'
 import { readProfile } from './profile.mjs'
+import { loadRuleStatus } from './effects.mjs'
 
-/** 从画像与本轮用户输入推断策略。纯函数，便于测试。 */
+export const RULES = {
+  R1: { text: '', desc: '明确指令不澄清，直接执行' },
+  R2: { text: '先确认对象再动手', desc: '指代不明且无具体对象时才先问' },
+  R3: { text: '改完必须实测，不凭推断声明完成', desc: '工程任务' },
+  R4: { text: '注意排版与用词习惯', desc: '近30天风格纠正≥2' },
+  R5: { text: '回答压缩到结论+必要证据，不铺陈', desc: '画像判 too-verbose' },
+  R6: { text: '关键结论的依据一并给出，减少来回', desc: '校准后追问率偏高' },
+  R7: { text: '轻问答：直接给答案，不展开流程', desc: '轻问答' },
+}
+const ENGINEERING_RE = /实现|落地|修改|改代码|修复|写代码|提交|发布|验收|部署|重构|排查|接入|升级|迁移|按最优方案|按方案|一次性做完|重做|替换|清理/
+const ENGINEERING_TASKS = ['dsh-plugin', 'ops', 'dlsite-translation']
+
+/** 纯函数：画像 + 本轮输入 → 策略（规则 id 与文本）。 */
 export function deriveStrategy(profile, userText = '', opts = {}) {
-  // 没有用户输入就没有可判断的语境：返回空策略，不注入任何噪声。
-  if (!String(userText).trim() && !(opts.tools ?? []).length) {
-    return { at: new Date().toISOString(), task: 'qa', tier: 'light', verbosity: 'balanced', followUpRate: 0, topHotspot: null, rules: [] }
-  }
-  const task = classifyTask(userText, opts.tools ?? [])
-    const p = profile ?? {}
-  const followUpRate = p.followUpRate ?? 0
-  const hotspots = p.correctionHotspots ?? {}
-  const hotKey = Object.entries(hotspots).sort((a, b) => b[1] - a[1])[0]
-  // 工程档信号：要落盘/改代码/验收
-  const engineering = /实现|落地|修改|修复|写代码|提交|发布|验收|一次性做完|按最优方案/i.test(userText)
-    || ['dsh-plugin'].includes(task)
-  const shortAsk = String(userText).length <= 24
-
-  const rules = []
-  // 1) 歧义优先：历史纠正热点是 ambiguity，且本轮很短 → 先问再动手
-  if (hotKey && hotKey[0] === 'ambiguity' && shortAsk) rules.push('本轮输入很短，先确认对象再动手（历史上多次因误读被纠正）')
-  // 2) 详略：画像判定我偏啰嗦 → 压缩；追问率高 → 补足依据
-  if (p.verbosityHint === 'too-verbose') rules.push('回答压缩到结论+必要证据，不铺陈')
-  else if (followUpRate >= 0.25) rules.push('追问率偏高：把关键结论的依据一并给出，减少来回')
-  // 3) 纠正热点对应约束
-  if (hotKey && hotKey[1] >= 2) {
-    const map = {
-      overreach: '不做超出用户所指的扩展',
-      incompleteness: '收尾前逐项核对是否留下半截',
-      wrongTarget: '先确认改的是哪个对象',
-      noVerify: '改完必须实测，不凭推断声明完成',
-      style: '注意排版与用词习惯',
-      ambiguity: '遇到歧义先问',
-    }
-    if (map[hotKey[0]]) rules.push(map[hotKey[0]])
-  }
-  // 4) 分档：工程档要走完整闭环，轻档不跑全套
-  const tier = engineering ? 'engineering' : 'light'
-  if (tier === 'light' && shortAsk) rules.push('轻问答：直接给答案，不展开流程')
-
-  const strategy = {
+  const text = String(userText ?? '').trim()
+  const tools = opts.tools ?? []
+  const ins = opts.instruction ?? classifyInstruction(text, opts)
+  const detail = opts.taskDetail ?? classifyTaskDetail(text, tools)
+  const p = profile ?? {}
+  const base = {
     at: new Date().toISOString(),
-    task,
-    tier,
+    task: detail.primary,
+    taskConfidence: detail.confidence,
+    instruction: ins.kind,
+    ambiguous: !!ins.ambiguous,
+    tier: 'light',
     verbosity: p.verbosityHint ?? 'balanced',
-    followUpRate,
-    topHotspot: hotKey ? { key: hotKey[0], count: hotKey[1] } : null,
-    rules,
+    followUpRate: p.followUpRate ?? 0,
+    topHotspot: null,
+    rules: [],
+    ruleIds: [],
+    reasons: {},
   }
-  return strategy
+  if (!text && !tools.length) return base
+  if (!(Number(p.turns) > 0)) return { ...base, note: 'no-profile' }
+  const hotspots = p.correctionHotspots ?? {}
+  const top = Object.entries(hotspots).sort((a, b) => b[1] - a[1])[0]
+  if (top) base.topHotspot = { key: top[0], count: top[1] }
+  const engineering = (ins.kind === 'instruction' || ins.kind === 'authorization')
+    ? (ENGINEERING_RE.test(text) || ENGINEERING_TASKS.includes(detail.primary))
+    : false
+  base.tier = engineering ? 'engineering' : 'light'
+  const candidates = []
+  if (ins.ambiguous && ins.kind === 'instruction') candidates.push(['R2', '指代不明且无具体对象'])
+  if (engineering) candidates.push(['R3', '工程任务'])
+  if (Number(hotspots.style ?? 0) >= 2) candidates.push(['R4', '近30天风格纠正≥2'])
+  if (p.verbosityHint === 'too-verbose') candidates.push(['R5', '画像判 too-verbose'])
+  if (p.followUpCalibrated && Number(p.followUpRate) >= 0.15 && engineering) candidates.push(['R6', '校准后追问率偏高'])
+  if (base.tier === 'light' && (ins.question || ins.greeting)) candidates.push(['R7', '轻问答'])
+  const disabled = opts.ruleStatus ?? loadRuleStatus()
+  const chosen = candidates.filter(([id]) => disabled?.[id]?.status !== 'disabled').slice(0, 2)
+  base.ruleIds = chosen.map(([id]) => id)
+  base.rules = chosen.map(([id]) => RULES[id].text).filter(Boolean)
+  base.reasons = Object.fromEntries(chosen.map(([id, why]) => [id, why]))
+  return base
 }
 
 /** 注入文本：只在有可行动规则时才注入，空数组返回空串（不污染上下文）。 */
 export function strategyText(strategy) {
   if (!strategy || !strategy.rules?.length) return ''
-  // 只注入最关键的 2 条：规则太多会反向增加噪声与 token
   return `【自适应】${strategy.rules.slice(0, 2).join('；')}。`
 }
 

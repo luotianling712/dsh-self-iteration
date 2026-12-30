@@ -1,26 +1,59 @@
 #!/usr/bin/env node
 // 信号层：把「每轮实际发生了什么」结构化沉淀，作为学习用户习惯的原料。
-// 现有 dataDir 只有 corrections（用户显式纠正）与 closeout（检查结果），
-// 缺的是每轮的任务类型、追问行为、工具使用、回复体量——没有这些就无法学习习惯。
-// 只读事件对象，写 signals.jsonl；不修改任何用户数据。
+// 只统计真实用户轮次：过滤系统注入/交接文本；空轮、无会话 id 不落盘；
+// assistantChars 取该轮最终回复（最后一条 assistant/message），不再累加过程消息。
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
+import { classifyInstruction } from './instruction.mjs'
 
 const SIGNALS = join(DATA_DIR, 'signals.jsonl')
 const STATE = join(DATA_DIR, 'signals-state.json')
+export const SCHEMA_VERSION = 2
 
-/** 任务类型启发式：先看工具与关键词，不调模型（零成本）。 */
-export function classifyTask(text = '', tools = []) {
+// 任务类型：文本关键词权重高于工具（工具只在文本无命中时才用），避免「讨论方案时调用了记忆工具」被判成 memory-curation。
+const TASK_TEXT = {
+  'dsh-plugin': /插件|plugin|cordis|dsh|bundle|记忆中枢|自迭代|self-iteration|宿主|hook/i,
+  'dlsite-translation': /dlsite|翻译|puted|labelplus|rj0|ラベル|译文|译者/i,
+  thesis: /论文|开题|答辩|导师|文献|初稿|参考文献|摘要|致谢/i,
+  ops: /服务器|oci|oracle|代理|clash|ssh|tun|netdata|cockpit|端口|隧道|部署|docker/i,
+  'memory-curation': /笔记|记忆库|记忆中枢|memory|note|记忆维护|记忆体检|索引/i,
+  'game-review': /测评|评测|review|评分|小黑盒|steam/i,
+  'computer-use': /桌面|浏览器|截图|点击|界面|窗口|prts|主题/i,
+  qa: /^(你好|您好|谢谢|在吗)|解释一下|是什么意思|为什么|是什么|怎么理解|有什么区别/i,
+}
+const TASK_TOOLS = {
+  'dsh-plugin': /plugin/i,
+  'dlsite-translation': /dlsite|labelplus/i,
+  ops: /ssh|cua/i,
+  'memory-curation': /memory_|note_/i,
+  'computer-use': /cua_/i,
+}
+
+/** 多标签任务分类 + 置信度；不确定时返回 unknown，不硬归 qa 兜底。 */
+export function classifyTaskDetail(text = '', tools = []) {
   const t = String(text)
-  const toolNames = tools.map((x) => String(x).toLowerCase()).join(',')
-  if (/dlsite|翻译|puted|labelplus|rj0|ラベル|译文/i.test(t) || /dlsite/.test(toolNames)) return 'dlsite-translation'
-  if (/论文|开题|答辩|导师|文献|格式/i.test(t)) return 'thesis'
-  if (/插件|plugin|cordis|dsh|bundle|记忆中枢/i.test(t) || /plugin/.test(toolNames)) return 'dsh-plugin'
-  if (/服务器|oci|oracle|代理|clash|ssh|tun|netdata|cockpit/i.test(t)) return 'ops'
-  if (/笔记|记忆|memory|note/i.test(t) || /memory_|note_/.test(toolNames)) return 'memory-curation'
-  if (/测评|评测|review/i.test(t)) return 'game-review'
-  return 'qa'
+  const toolNames = tools.map((x) => String(x)).join(',')
+  const scores = {}
+  let textHit = false
+  for (const [label, re] of Object.entries(TASK_TEXT)) {
+    const m = t.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))
+    if (m && m.length) { scores[label] = (scores[label] ?? 0) + 2 * Math.min(m.length, 3); textHit = true }
+  }
+  if (!textHit) {
+    for (const [label, re] of Object.entries(TASK_TOOLS)) if (re.test(toolNames)) scores[label] = (scores[label] ?? 0) + 1
+  }
+  const entries = Object.entries(scores).sort((a, b) => b[1] - a[1])
+  if (!entries.length) return { primary: 'unknown', labels: [], confidence: 0 }
+  const [primary, top] = entries[0]
+  const total = entries.reduce((a, [, s]) => a + s, 0)
+  const confidence = +(top / Math.max(total, 1)).toFixed(2)
+  if (confidence < 0.4) return { primary: 'unknown', labels: entries.map((e) => e[0]), confidence }
+  return { primary, labels: entries.filter(([, s]) => s >= top * 0.5).map((e) => e[0]), confidence }
+}
+
+export function classifyTask(text = '', tools = []) {
+  return classifyTaskDetail(text, tools).primary
 }
 
 /** 追问判定：与上一轮用户消息共享足够关键词 → 视为同话题追问（隐性"上轮没答到位"信号）。 */
@@ -49,11 +82,16 @@ export function isFollowUp(prevText = '', curText = '') {
 
 const nowIso = () => new Date().toISOString()
 
-/** 有效信号：必须有真实会话 id，且该轮至少留下了用户文本、回复文本或工具调用之一。 */
+/** 系统生成的 user/message（即使 source.kind=user）不计入用户信号。 */
+export function isSystemUserText(text = '') {
+  return /^\s*\[(会话交接|自动交接|记忆自检)\]|^\s*<system-reminder>/.test(String(text))
+}
+
+/** 有效信号：必须有真实会话 id 与真实用户文本（无用户消息的自动续跑轮不进画像）。 */
 export function isValidSignal(s) {
   if (!s || typeof s !== 'object') return false
   if (s.sessionId === 'unknown') return false
-  return (Number(s.userChars) > 0) || (Number(s.assistantChars) > 0) || (Array.isArray(s.tools) && s.tools.length > 0)
+  return Number(s.userChars) > 0
 }
 
 function loadState() {
@@ -69,13 +107,14 @@ export function recordEvent(session, event, opts = {}) {
   // 没有会话 id 的事件无法归轮：不写 'unknown' 占位，避免空轮污染画像。
   if (!sid) return { skipped: true, reason: 'no-session-id' }
   const st = loadState()
-  const cur = st[sid] ?? { lastUserText: '', turnStart: 0, tools: [], toolFailures: 0, assistantChars: 0, userChars: 0, followUp: false, events: 0 }
+  const cur = st[sid] ?? { lastUserText: '', turnStart: 0, tools: [], toolFailures: 0, assistantChars: 0, assistantMsgs: 0, userChars: 0, followUp: false, events: 0, instructionKind: 'unknown' }
   const type = event?.type
   if (type === 'user/message') {
     const text = opts.text ?? ''
     if (cur.lastUserText && text) cur.followUp = isFollowUp(cur.lastUserText, text)
     if (text) cur.lastUserText = text
     cur.userChars += String(text).length
+    cur.instructionKind = classifyInstruction(text).kind
     cur.turnStart = cur.turnStart || Date.now()
     cur.events += 1
   } else if (type === 'tool/call') {
@@ -88,29 +127,37 @@ export function recordEvent(session, event, opts = {}) {
     if (opts.failed) cur.toolFailures += 1
     cur.events += 1
   } else if (type === 'assistant/message') {
-    cur.assistantChars += (opts.chars ?? 0)
+    // 只保留该轮最后一条 assistant/message 的字数（最终回复），不累加过程消息。
+    cur.assistantChars = Number(opts.chars ?? 0)
+    cur.assistantMsgs = (cur.assistantMsgs ?? 0) + 1
     cur.events += 1
   } else if (type === 'turn/end') {
+    const detail = classifyTaskDetail(cur.lastUserText, cur.tools)
     const rec = {
       at: nowIso(),
+      schemaVersion: SCHEMA_VERSION,
       sessionId: sid,
       cwd: opts.cwd ?? session?.header?.cwd ?? '',
-      task: classifyTask(cur.lastUserText, cur.tools),
+      task: detail.primary,
+      taskLabels: detail.labels,
+      taskConfidence: detail.confidence,
+      instructionKind: cur.instructionKind ?? 'unknown',
       userChars: cur.userChars,
       assistantChars: cur.assistantChars,
+      assistantMsgs: cur.assistantMsgs ?? 0,
       tools: cur.tools.slice(0, 40),
       toolFailures: cur.toolFailures,
       followUp: cur.followUp,
       durationMs: cur.turnStart ? Date.now() - cur.turnStart : null,
       events: cur.events,
     }
-    const valid = (cur.userChars > 0) || (cur.assistantChars > 0) || cur.tools.length > 0
+    const valid = Number(cur.userChars) > 0
     if (valid) {
       try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(SIGNALS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
     }
     delete st[sid]
     saveState(st)
-    return valid ? { recorded: rec } : { skipped: true, reason: 'empty-turn' }
+    return valid ? { recorded: rec } : { skipped: true, reason: 'no-user-message' }
   }
   st[sid] = cur
   saveState(st)

@@ -85,6 +85,7 @@ test('信号采集：只采真实用户消息，系统注入不计入；工具�
   const session = { id: sid, header: { cwd: process.cwd() } }
   handler(session, { type: 'user/message', data: { source: { kind: 'time-context' }, content: [{ type: 'text', text: '<system-reminder>时间</system-reminder>' }] } })
   handler(session, { type: 'user/message', data: { source: { kind: 'dsh-recall-check' }, content: [{ type: 'text', text: '[记忆自检] 本轮检查' }] } })
+  handler(session, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '[自动交接] 本会话上下文压力已到上限' }] } })
   const userText = '帮我把这个插件改一下'
   handler(session, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: userText }] } })
   handler(session, { type: 'tool/call', data: { name: 'pwsh', callId: 'c1', arguments: {} } })

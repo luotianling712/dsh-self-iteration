@@ -12,7 +12,7 @@ const BLOCKING = new Set([
   'behaviorRepeatCorrection', 'multiSourceCrossCheck', 'externalFixture',
   'criteriaSelfDescription', 'replayAudit', 'recoveryGate',
   // 学习闭环：信号为 0 或画像缺失 = 学习层未接通，属自迭代自身失败，不能当 advisory。
-  'learningSignals', 'learningProfileFresh',
+  'learningSignals', 'learningProfileFresh', 'learningPreferences', 'learningBacktest',
 ])
 
 export function severityOf(name) {
