@@ -32,6 +32,7 @@ const SELF_HEAL = join(HERE, '..', 'core', 'lib', 'self-heal.mjs')
 const INSPECT = join(HERE, '..', 'core', 'lib', 'inspect.mjs')
 const EXTERNAL = join(HERE, '..', 'core', 'lib', 'external.mjs')
 const CI_WATCH = join(HERE, '..', 'core', 'lib', 'ci-watch.mjs')
+const WEEKLY_REVIEW = join(HERE, '..', 'core', 'lib', 'weekly-review.mjs')
 
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
@@ -189,6 +190,19 @@ export function apply(ctx, config = {}) {
     try { ciTimer.unref?.() } catch {}
   }
 
+  // 周复核：三条达成判据 + 退役建议（默认 7 天一次，子进程）。
+  let weeklyTimer = null
+  if (cfg.weeklyReview !== false) {
+    const ms = Math.max(3600000, Number(cfg.weeklyIntervalMs ?? 7 * 24 * 3600000))
+    weeklyTimer = setInterval(() => {
+      try {
+        const child = spawn(process.execPath, [WEEKLY_REVIEW], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        child.on('error', () => {})
+      } catch {}
+    }, ms)
+    try { weeklyTimer.unref?.() } catch {}
+  }
+
   if (typeof ctx?.systemPrompt?.section === 'function') {
     ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
   }
@@ -196,7 +210,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx?.on !== 'function') return
   try {
     ctx.on('dispose', () => {
-      try { if (inspectTimer) clearInterval(inspectTimer); if (externalTimer) clearInterval(externalTimer); if (ciTimer) clearInterval(ciTimer) } catch {}
+      try { if (inspectTimer) clearInterval(inspectTimer); if (externalTimer) clearInterval(externalTimer); if (ciTimer) clearInterval(ciTimer); if (weeklyTimer) clearInterval(weeklyTimer) } catch {}
       markClean()
     })
   } catch {}

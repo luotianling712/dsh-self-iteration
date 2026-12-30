@@ -3,7 +3,7 @@
 // 发现来自六域探针（runtime/config/memory/plugins/behavior/external）、数据健康检查、行为信号与指纹；
 // 修复只做白名单里的可逆动作（先备份、再应用、再验证，失败自动回滚）；每次动作写 actions.jsonl，
 // 失败/停用规则写 reflections.jsonl，沉淀候选写 rule-candidates.jsonl，并生成运行报告。
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DATA_DIR } from './data-dir.mjs'
@@ -233,6 +233,14 @@ export const FIXERS = {
 }
 
 /** 单候选修复执行（巡检自动衔接用）：备份 → 应用 → 验证 → 失败回滚，写 actions/reflections。 */
+/** 备份只保留最近 20 份（口径 2026-12-31，防磁盘膨胀）。 */
+export function pruneBackups(max = 20) {
+  try {
+    const names = readdirSync(BACKUPS, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+    while (names.length > max) { const n = names.shift(); rmSync(join(BACKUPS, n), { recursive: true, force: true }) }
+  } catch {}
+}
+
 export function repairOne(cand, opts = {}) {
   const at = nowIso()
   const stamp = at.replace(/[:.]/g, '-')
@@ -266,6 +274,7 @@ export function repairOne(cand, opts = {}) {
   }
   const rec = { ...base, action: cand.fixer, status: verified ? 'fixed' : 'failed-rolled-back', verified, rolledBack, error, backup: backup.map((b) => b.file) }
   try { appendFileSync(ACTIONS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+  try { pruneBackups() } catch {}
   return rec
 }
 

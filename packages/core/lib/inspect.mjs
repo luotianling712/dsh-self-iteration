@@ -12,9 +12,32 @@ import { detectAnomalies } from './anomaly.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
 import { traceStats, readTraces } from './trace.mjs'
 import { readCorrections } from './profile.mjs'
-import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
+
+/** 单实例巡检锁：多会话/多宿主同时跑时只允许一个写 DATA_DIR（口径 2026-12-31）。 */
+function acquireLock({ staleMs = 2 * 3600000 } = {}) {
+  const p = join(DATA_DIR, 'inspect.lock')
+  const take = () => {
+    try {
+      mkdirSync(DATA_DIR, { recursive: true })
+      const fd = openSync(p, 'wx')
+      writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }))
+      closeSync(fd)
+      return () => { try { rmSync(p, { force: true }) } catch {} }
+    } catch (e) {
+      if (e && e.code === 'EEXIST') {
+        try {
+          const st = statSync(p)
+          if (Date.now() - st.mtimeMs > staleMs) { rmSync(p, { force: true }); return take() }
+        } catch {}
+      }
+      return null
+    }
+  }
+  return take()
+}
 
 const STOPLINE = 3
 
@@ -22,7 +45,16 @@ function recentFixedCount(id) {
   try { return readActions().filter((a) => a.id === id && a.status === 'fixed').length } catch { return 0 }
 }
 
-export function inspect({ request = true, autoRepair = true } = {}) {
+export function inspect(opts = {}) {
+  const at = new Date().toISOString()
+  const release = acquireLock()
+  if (!release) {
+    return { at, skipped: 'locked', candidates: 0, diagnosed: 0, needsMoreEvidence: 0, repaired: [], reloadRequested: false, reload: null, experiments: [], anomalies: [], openRequests: 0, requestId: null }
+  }
+  try { return inspectCore(opts) } finally { release() }
+}
+
+function inspectCore({ request = true, autoRepair = true } = {}) {
   const at = new Date().toISOString()
   const probes = collectProbes()
   const candidates = discover({ probes })

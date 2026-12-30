@@ -23,6 +23,10 @@ function checkSyntax(file) {
 export function startPatch({ file, content, label = '', checks = [] } = {}) {
   const target = String(file)
   if (!existsSync(target)) return { ok: false, stage: 'target-missing', file: target }
+  // 判据门限单源永不自动改（口径 2026-12-31）：改坏会失去判断基准。
+  if (/severity\.mjs$|benchmark\.mjs$|criteria-dsl\.mjs$/.test(target)) {
+    return { ok: false, stage: 'forbidden-target', file: target, reason: '判据门限单源不自动改，需人工确认' }
+  }
   if (!checks.length) return { ok: false, stage: 'no-check', reason: 'v4.1 要求每次修补至少配一条可复跑检查' }
   const id = 'patch-' + hash(target + Date.now())
   const snap = snapshot({ kind: 'code', files: [target], label: label || 'patch', meta: { patch: id, checks } })
