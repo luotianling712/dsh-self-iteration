@@ -109,3 +109,9 @@ node packages/core/lib/external.mjs
 11. **暂停语义**：用户说停 = 关巡检与 CI 定时（`inspect:false`、`ciWatch:false`），已登记待办保留；恢复即重开。
 12. **外部输入清单**：外部事实监控对象（URL 列表）；成本预算上限（若采用模型参与假设生成）。
 13. **周复核**：三条达成判据由收尾流程每周核对一次，数据来自 closeout 与 `evaluations.jsonl`。
+
+### 补充（2026-12-31，同属待明确）
+
+14. **并发与单实例**：多个会话或多个宿主可能同时跑巡检并写同一 `DATA_DIR`。暂定：巡检以 `inspect.lock` 串行化，写文件一律「临时文件 + rename」，冲突时后到者跳过本轮。
+15. **退役与退场条件**：插件何时停止自迭代。暂定：连续 4 周无新候选且无修复，或 CI 连续 2 次红未修 → 降级为只记录、不再自动改。
+16. **审计查询入口**：`diagnostics.jsonl` / `actions.jsonl` / `observations.jsonl` / `evaluations.jsonl` 为四本台账，查「某次改动为什么发生」先看 `cause-log.jsonl` 与 `reflections.jsonl`；暂定以此为准，不另建 UI。
