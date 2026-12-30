@@ -144,4 +144,8 @@ test('收尾机检本轮就判数据根并自动恢复（不等巡检）', async
   assert.ok(r.issues.some((s) => /已从镜像自动恢复/.test(s)), JSON.stringify(r.issues))
   assert.equal(existsSync(join(home2, 'profiles', 'desktop', 'cordis.patch.yml')), true)
   assert.equal(existsSync(join(home2, 'sessions', '--F-deepseek-work--', 'session-1', 'session.v4.jsonl.zstd')), true)
+  // 环境事故要单独记进 incidents.jsonl，并在恢复后关闭（供 systemPrompt 注入）。
+  const { openIncidents, readIncidents } = await import('../packages/core/lib/incident.mjs')
+  assert.equal(readIncidents().some((x) => x.id === 'data-root-lost'), true)
+  assert.equal(openIncidents().some((x) => x.id === 'data-root-lost'), false)
 })

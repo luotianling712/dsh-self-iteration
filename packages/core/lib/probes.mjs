@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { DATA_DIR } from './data-dir.mjs'
-import { WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport } from './effects.mjs'
@@ -45,7 +45,8 @@ export function collectProbes(opts = {}) {
   const memoryDir = join(HOME, 'memory')
   const notesDir = join(WORKSPACE, 'notes')
   const instRoot = process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(HOME, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration')
-  const srcRoot = join(WORKSPACE, 'projects', 'dsh-self-iteration')
+  // 源侧 = 本包所在仓库根（跨机器/CI 都成立）；required 路径以仓库根为基准。
+  const srcRoot = REPO_ROOT
   const REQUIRED = requiredFiles()
   const missingInstalled = REQUIRED.filter((f) => !existsSync(join(instRoot, f)))
   const mismatched = REQUIRED.filter((f) => existsSync(join(srcRoot, f)) && existsSync(join(instRoot, f)) && hash(join(srcRoot, f)) !== hash(join(instRoot, f)))

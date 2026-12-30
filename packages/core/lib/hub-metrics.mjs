@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url'
 // 这样从任何 cwd（包括宿主的 profile 目录）导入本模块，读取的工具、正例模板、宿主源码都指向同一份单源实现。
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const PACKAGE_ROOT = resolve(HERE, '..', '..')
+// 仓库根（含 packages/ 与 test/）：PACKAGE_ROOT 是 packages/，安装副本比对用的相对路径以仓库根为准。
+export const REPO_ROOT = resolve(PACKAGE_ROOT, '..')
 // 从包根逐级向上找包含 tools/ 与 notes/ 的工作区根；找不到时退回包根。
 function detectWorkspace() {
   const roots = []

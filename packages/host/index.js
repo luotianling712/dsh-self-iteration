@@ -21,6 +21,7 @@ import { openRequests } from '../core/lib/hypothesize.mjs'
 import { syncHabits, activeHabits } from '../core/lib/habits.mjs'
 import { evaluateDue } from '../core/lib/evaluate.mjs'
 import { tickObservations } from '../core/lib/observe.mjs'
+import { incidentText } from '../core/lib/incident.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -120,6 +121,10 @@ export function statusText(force = false) {
     const strat = currentStrategy(learnState.lastUserText, { context: { repeat: !!lastSig?.repeatRequest, toolFail: (lastSig?.toolFailures ?? 0) >= 2, openCorr: open > 0 } })
     adaptive = strategyText(strat, { habits: activeHabits() })
     if (strat) learnState.lastTier = strat.tier
+  } catch {}
+  try {
+    const inc = incidentText()
+    if (inc) parts.push(`未闭环事故：${inc}`)
   } catch {}
   const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive]
     .filter(Boolean).join('')

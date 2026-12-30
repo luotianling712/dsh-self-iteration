@@ -11,6 +11,7 @@ import { CORE_LIB, WORKSPACE } from './hub-metrics.mjs'
 import { readLedger, listOpen } from './corrections.mjs'
 import { severityOf } from './severity.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
+import { recordIncident, closeIncident } from './incident.mjs'
 
 const W = process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
@@ -51,6 +52,14 @@ export async function runCloseout(opts = {}) {
     const dr = detectDataRoot()
     dataRoot = { present: dr.present, partial: dr.partial, hits: dr.hits, fixable: dr.fixable, mirror: dr.mirrorPath ?? null }
     if (dr.present) {
+      // 环境事故单独记账，并会在 systemPrompt 注入（不是只写进文件等人来问）。
+      recordIncident({
+        id: 'data-root-lost',
+        title: `数据根整体丢失（记忆 ${dr.home.memoryMd} / 配置 ${dr.home.profilePatch ? '在' : '缺'} / 会话 ${dr.home.sessions}）`,
+        rootCause: dr.rootCause,
+        evidence: JSON.stringify(dr.symptoms),
+        fix: dr.fixable ? '镜像/保险库可用则自动恢复' : '配置 home-mirror.json 的 mirror/vault，或手工跑保险库还原',
+      })
       let repaired = false
       if (opts.autoRepair !== false && dr.fixable) {
         const m = restoreFromMirror()
@@ -62,6 +71,7 @@ export async function runCloseout(opts = {}) {
       }
       if (repaired) issues.push('机检 [advisory/self] data-root-lost：已从镜像自动恢复（copied ' + JSON.stringify(dataRoot.copied) + '）')
       else issues.push('机检 [blocking/self] data-root-lost：' + dr.rootCause)
+      if (repaired) closeIncident('data-root-lost', '已自动恢复并通过 verifyRestored')
     }
   } catch (e) {
     dataRoot = { error: String((e && e.message) || e).slice(0, 120) }

@@ -6,6 +6,10 @@ import { join } from 'node:path'
 
 process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-heal-'))
 process.env.DSH_SELF_ITERATION_INSTALL_ROOT = mkdtempSync(join(tmpdir(), 'si-heal-inst-'))
+// install-drift 用「安装根 vs 源」比对；测试把安装根指向源根，避免空安装根把 63 个文件当缺失而触发一次
+// 无意义的全量自我修复（2026-12-30 CI 的 failed-rolled-back 就是它）。
+const hub = await import('../packages/core/lib/hub-metrics.mjs')
+process.env.DSH_SELF_ITERATION_INSTALL_ROOT = hub.REPO_ROOT
 const { runSelfHealing, discover, readActions, readReflections } = await import('../packages/core/lib/self-heal.mjs')
 const { collectProbes, readProbes } = await import('../packages/core/lib/probes.mjs')
 const { readProfile } = await import('../packages/core/lib/profile.mjs')

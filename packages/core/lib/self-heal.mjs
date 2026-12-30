@@ -7,7 +7,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DATA_DIR } from './data-dir.mjs'
-import { WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE, coreFingerprint } from './hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile, buildProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport, evaluateEffects } from './effects.mjs'
@@ -70,7 +70,8 @@ export function discover(opts = {}) {
 
   // 探针异常：安装副本漂移可自动同步；配置/记忆/宿主状态只给确认项。
   const pl = probes?.plugins ?? {}
-  if ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
+  // 只有源与安装根都存在时才判漂移；CI 里未安装依赖时源/根可能不同步存在，不能误报。
+  if (pl.src && pl.installed && ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0)) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
   // 配置声明了插件、包里却没装：宿主启动时会把加载不了的条目剪掉并回写配置（2026-12-30 重启后「插件全挂+配置丢失」的根因）。
   try {
     const pi = inspectProfile()
@@ -186,7 +187,7 @@ export const FIXERS = {
     files: [],
     apply() {
       const home = process.env.DSH_HOME || join(homedir(), '.dsh')
-      const srcRoot = join(WORKSPACE, 'projects', 'dsh-self-iteration')
+      const srcRoot = REPO_ROOT
       const instRoot = process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(home, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration')
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
       for (const f of collectProbes().plugins.required) {
