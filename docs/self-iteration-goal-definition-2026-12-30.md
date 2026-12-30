@@ -62,12 +62,13 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 
 | 项 | 数据 |
 |---|---|
-| 测试 | 59/59 |
-| 机检 | ok、blocking 0（5 项 advisory 属其他功能） |
+| 测试 | 91/91（含 CI-like 空 home 环境） |
+| 机检 | ok、blocking 0、pass 33、advisory 5（全属 memory-hub） |
 | 判据 1 | 已达成（R7 误触发：实验 → 假设 → 修 → 检查 → 回测/隐藏/实验验证） |
 | 判据 2 | `eval-83a5d9a39a` 已登记，待真实 20 轮结算 |
-| 判据 3 | 数据域已自动修（preferences-missing）；策略域已闭环；运行时域已自动发现，热重载请求链路刚接通 |
-| 观察窗口 | `obs-4e271206` 剩 2 轮 |
+| 判据 3 | 数据域已自动修（preferences-missing）；策略域已闭环；运行时域热重载链路已通 |
+| 观察窗口 | 待真实轮次推进 |
+| 邻近层 | CI 两 job success（`32d90ad`）；ci-watch 记录 `ci-status.json`（kind=delivery） |
 | GitHub | `origin/master` 同步，`origin/master..HEAD` 为 0 |
 
 ## 七、验收命令
@@ -82,3 +83,29 @@ node packages/core/lib/evaluate.mjs due
 node packages/core/lib/observe.mjs
 node packages/core/lib/external.mjs
 ```
+
+## 八、待明确的定义（附暂定默认，2026-12-31）
+
+以下项目前只有实现、没有成文口径；括号内是未拍板前的暂定默认（可直接执行，但标注「暂定」的部分需用户确认后转正）。
+
+### P0 影响正确性
+
+1. **权限边界清单**：可自动改 = `DATA_DIR` 各 jsonl 与 `backups/`、插件自身代码（影子+检查+回滚+热重载）、白名单数据修复。需确认 = 删除或合并用户记忆与笔记、改 `AGENTS.md`、改 base system prompt。永不自动改 = 判据门限单源（`severity.mjs` 分级、`benchmark.mjs` 的 HIDDEN 常量、`criteria-dsl.mjs` 门限）。（暂定）
+2. **撤销通道**：修复撤销 = `snapshots.restore(id)`；候选撤销 = 从 `repair-blacklist.json` 移除并留痕；规则撤销 = 改 `rule-candidates.jsonl` 的 `status`。（暂定）
+3. **失败重试与黑名单解除**：失败回滚后不自动重试；黑名单解除条件 = 用户纠正或诊断出新根因（先写 `reflections.jsonl`）；停机线 = 同 id 24 小时内最多 3 次。（暂定）
+4. **成本预算**：巡检 60 分钟、CI 60 分钟、外部事实 6 小时、评估与观察按 5 轮节流；额外模型调用目前为 0。**若引入模型参与假设生成，需用户给一个每日上限**。
+
+### P1 影响可维护
+
+5. **severity 定级**：blocking = 影响可用性或数据完整性（数据根丢失、插件全挂）；high = 功能退化（副本漂移、CI 红）；medium = 观测异常；low = 记录过期；advisory = 归属其他功能。（暂定）
+6. **时间阈值依据**：15 分钟（收尾新鲜度）、24 小时（画像/效果过期）、5 轮（观察窗口）、20 轮（前瞻评估）、60 分钟（巡检）均为经验值；调整须同时改本文档与测试。（暂定）
+7. **数据保留与隐私**：jsonl 台账长期保留（体积小）；诊断证据只存摘要（≤200 字/条）；外部事实只存 hash 与字节数，不存正文；`backups/` 保留最近 20 份。（暂定）
+8. **术语表**：候选 candidate、检查 check、观察窗口 observation、黑名单 blacklist、前瞻登记评估 evaluation、停机线 stopline、邻近层 delivery。（暂定，随代码注释同步）
+9. **发布语义**：版本语义化；发布门 = 测试 91/91 + 不变量全过 + CI 两 job 绿 + 机检 ok；回滚 = 恢复旧 tgz 或还原安装副本快照。（暂定）
+
+### P2 影响体验
+
+10. **交互契约**：只在「需要重启 / 破坏性操作 / 需要用户提供输入」时告知；其余只报完成结果，不逐步汇报。
+11. **暂停语义**：用户说停 = 关巡检与 CI 定时（`inspect:false`、`ciWatch:false`），已登记待办保留；恢复即重开。
+12. **外部输入清单**：外部事实监控对象（URL 列表）；成本预算上限（若采用模型参与假设生成）。
+13. **周复核**：三条达成判据由收尾流程每周核对一次，数据来自 closeout 与 `evaluations.jsonl`。
