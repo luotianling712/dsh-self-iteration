@@ -28,7 +28,7 @@ import { runRuntimeProbes } from './runtime-probes.mjs'
 import { replayAudit } from './replay.mjs'
 import { recoveryAudit } from './recovery.mjs'
 import { classifyReport } from './severity.mjs'
-import { readSignals } from './signals.mjs'
+import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile } from './profile.mjs'
 import { WORKSPACE } from './hub-metrics.mjs'
 
@@ -400,17 +400,24 @@ try {
 
 // 11. 学习闭环：信号是否在积累、画像是否新鲜。没有信号就没有习惯学习，这一层缺失等于自迭代不具备学习能力。
 try {
-  const signals = readSignals(300)
+  const rawSignals = readSignals(300)
+  const signals = rawSignals.filter(isValidSignal)
   const profile = readProfile()
   const recent = signals.filter((s) => Date.now() - Date.parse(s.at ?? 0) < 7 * 86400000).length
-  check('learningSignals', recent >= 0, '近 7 天信号 ' + recent + ' 轮（累计 ' + signals.length + '）')
-  if ([...signals].length >= 10) {
-    const fresh = profile && (Date.now() - Date.parse(profile.builtAt ?? 0) < 24 * 3600000)
-    check('learningProfileFresh', fresh, profile
-      ? '画像构建于 ' + String(profile.builtAt ?? '').slice(0, 16) + '，轮数 ' + (profile.turns ?? 0)
-      : '画像缺失：先跑 profile.mjs 或用满 10 轮信号')
+  if (!signals.length) {
+    // 有效信号为 0 = 学习闭环未接通：不再用 recent >= 0 恒真或 skipped 掩盖。
+    check('learningSignals', false, '有效信号 0 轮（原始 ' + rawSignals.length + ' 条，空轮/无会话 id 已过滤）')
+    check('learningProfileFresh', false, '画像缺失：无有效信号，学习闭环未接通')
   } else {
-    checks.push({ name: 'learningProfileFresh', ok: true, skipped: true, detail: 'n/a（信号不足 10 轮，暂不建画像）', owner: 'self' })
+    check('learningSignals', recent > 0, '近 7 天有效信号 ' + recent + ' 轮（累计有效 ' + signals.length + ' / 原始 ' + rawSignals.length + '）')
+    if (signals.length >= 10) {
+      const fresh = profile && (profile.turns ?? 0) > 0 && (Date.now() - Date.parse(profile.builtAt ?? 0) < 24 * 3600000)
+      check('learningProfileFresh', fresh, profile
+        ? '画像构建于 ' + String(profile.builtAt ?? '').slice(0, 16) + '，轮数 ' + (profile.turns ?? 0)
+        : '画像缺失：先跑 profile.mjs 或用满 10 轮信号')
+    } else {
+      checks.push({ name: 'learningProfileFresh', ok: true, skipped: true, detail: 'n/a（有效信号不足 10 轮，暂不建画像）', owner: 'self' })
+    }
   }
 } catch (err) {
   check('learningInspectable', false, 'cannot inspect learning layer: ' + String(err?.message ?? err).slice(0, 80))

@@ -111,15 +111,25 @@ export function apply(ctx, config = {}) {
       let text = ''
       let toolName = ''
       let chars = 0
+      let failed = false
+      let skip = false
       if (event?.type === 'user/message') {
-        text = extractText(event.data?.message ?? event.data ?? '')
-        if (text) learnState.lastUserText = text
+        // 只有 source.kind === 'user' 是真实用户输入；time-context、skill-catalog、dsh-recall-check
+        // 等系统注入也走 user/message，不过滤会把它们算进用户字数并污染任务分类。
+        if (event.data?.source?.kind !== 'user') skip = true
+        else {
+          text = extractText(event.data?.message ?? event.data?.content ?? event.data ?? '')
+          if (text) learnState.lastUserText = text
+        }
       } else if (event?.type === 'assistant/message') {
         chars = extractText(event.data?.message ?? event.data ?? '').length
       } else if (event?.type === 'tool/call') {
         toolName = event.data?.name ?? ''
+      } else if (event?.type === 'tool/result') {
+        // 真实失败标记在 tool/result 的 data.error；tool/call 没有 failed 字段。
+        failed = event.data?.error !== undefined
       }
-      recordEvent(session, event, { text, toolName, chars, failed: event?.data?.failed === true })
+      if (!skip) recordEvent(session, event, { text, toolName, chars, failed })
     } catch {}
     if (!event || event.type !== 'turn/end') return
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE

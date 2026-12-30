@@ -49,6 +49,13 @@ export function isFollowUp(prevText = '', curText = '') {
 
 const nowIso = () => new Date().toISOString()
 
+/** 有效信号：必须有真实会话 id，且该轮至少留下了用户文本、回复文本或工具调用之一。 */
+export function isValidSignal(s) {
+  if (!s || typeof s !== 'object') return false
+  if (s.sessionId === 'unknown') return false
+  return (Number(s.userChars) > 0) || (Number(s.assistantChars) > 0) || (Array.isArray(s.tools) && s.tools.length > 0)
+}
+
 function loadState() {
   try { return JSON.parse(readFileSync(STATE, 'utf8')) } catch { return {} }
 }
@@ -58,7 +65,9 @@ function saveState(s) {
 
 /** 记录单个事件（幂等：同一轮的同一事件不重复记）。返回本轮的滚动状态。 */
 export function recordEvent(session, event, opts = {}) {
-  const sid = session?.id ?? 'unknown'
+  const sid = session?.id
+  // 没有会话 id 的事件无法归轮：不写 'unknown' 占位，避免空轮污染画像。
+  if (!sid) return { skipped: true, reason: 'no-session-id' }
   const st = loadState()
   const cur = st[sid] ?? { lastUserText: '', turnStart: 0, tools: [], toolFailures: 0, assistantChars: 0, userChars: 0, followUp: false, events: 0 }
   const type = event?.type
@@ -72,6 +81,10 @@ export function recordEvent(session, event, opts = {}) {
   } else if (type === 'tool/call') {
     const name = opts.toolName ?? ''
     if (name) cur.tools.push(name)
+    if (opts.failed) cur.toolFailures += 1
+    cur.events += 1
+  } else if (type === 'tool/result') {
+    // 工具失败只出现在 tool/result（data.error）；tool/call 本身没有 failed 字段。
     if (opts.failed) cur.toolFailures += 1
     cur.events += 1
   } else if (type === 'assistant/message') {
@@ -91,10 +104,13 @@ export function recordEvent(session, event, opts = {}) {
       durationMs: cur.turnStart ? Date.now() - cur.turnStart : null,
       events: cur.events,
     }
-    try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(SIGNALS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+    const valid = (cur.userChars > 0) || (cur.assistantChars > 0) || cur.tools.length > 0
+    if (valid) {
+      try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(SIGNALS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+    }
     delete st[sid]
     saveState(st)
-    return { recorded: rec }
+    return valid ? { recorded: rec } : { skipped: true, reason: 'empty-turn' }
   }
   st[sid] = cur
   saveState(st)

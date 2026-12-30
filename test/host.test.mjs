@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply, statusText } from '../packages/host/index.js'
+
+// 测试不得写生产数据：data-dir.mjs 在 import 时读 env，必须先设 env 再动态 import host。
+process.env.DSH_SELF_ITERATION_DATA_DIR = mkdtempSync(join(tmpdir(), 'si-host-data-'))
+const { apply, statusText } = await import('../packages/host/index.js')
 
 async function waitFor(file, ms = 15000) {
   const until = Date.now() + ms
@@ -72,4 +75,22 @@ test('非 turn/end 事件不写台账', () => {
   apply({ on: (_, fn) => { handler = fn } }, { dataDir: dir })
   handler({}, { type: 'assistant/message' })
   assert.equal(existsSync(join(dir, 'closeout.jsonl')), false)
+})
+
+test('信号采集：只采真实用户消息，系统注入不计入；工具失败取自 tool/result', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'si-'))
+  let handler = null
+  apply({ on: (_, fn) => { handler = fn } }, { dataDir: dir })
+  const sid = 's-signal-' + Date.now()
+  const session = { id: sid, header: { cwd: process.cwd() } }
+  handler(session, { type: 'user/message', data: { source: { kind: 'time-context' }, content: [{ type: 'text', text: '<system-reminder>时间</system-reminder>' }] } })
+  handler(session, { type: 'user/message', data: { source: { kind: 'dsh-recall-check' }, content: [{ type: 'text', text: '[记忆自检] 本轮检查' }] } })
+  const userText = '帮我把这个插件改一下'
+  handler(session, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: userText }] } })
+  handler(session, { type: 'tool/call', data: { name: 'pwsh', callId: 'c1', arguments: {} } })
+  handler(session, { type: 'tool/result', data: { error: 'boom', message: {}, step: 1, turn: 1 } })
+  const st = JSON.parse(readFileSync(join(process.env.DSH_SELF_ITERATION_DATA_DIR, 'signals-state.json'), 'utf8'))[sid]
+  assert.equal(st.userChars, userText.length)
+  assert.deepEqual(st.tools, ['pwsh'])
+  assert.equal(st.toolFailures, 1)
 })

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
-import { readSignals } from './signals.mjs'
+import { readSignals, isValidSignal } from './signals.mjs'
 
 const PROFILE = join(DATA_DIR, 'profile.json')
 
@@ -37,7 +37,8 @@ export function correctionHotspots(corrections = []) {
 }
 
 export function buildProfile(opts = {}) {
-  const signals = opts.signals ?? readSignals(opts.window ?? 300)
+  // 空轮/无会话 id 的脏记录不能进入画像：否则 turns 虚增，avgUserChars=0 还会误判「简洁有效」。
+  const signals = (opts.signals ?? readSignals(opts.window ?? 300)).filter(isValidSignal)
   const corrections = opts.corrections ?? readCorrections()
   const n = signals.length
   if (!n) {

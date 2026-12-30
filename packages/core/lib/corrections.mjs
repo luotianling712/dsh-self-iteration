@@ -8,17 +8,24 @@ import { zstdDecompressSync } from 'node:zlib'
 const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 
 export function decodeZstdMultiFrame(buf) {
+  // 多帧 zstd 不能用 zstdDecompressSync(整段) 一次解完：Node 只解第一帧就返回，后续帧被静默丢弃
+  // （真实会话日志 2955 帧只会读出 session 头 195 字符，userTexts 恒为 0 条）。
+  // 逐帧切分：从当前帧头向后找下一个 MAGIC；若该切分解压失败（MAGIC 落在压缩数据内部），继续向后找。
   const frames = []
   let off = 0
   while (off < buf.length) {
-    try {
-      frames.push(zstdDecompressSync(buf.subarray(off)))
-      break
-    } catch {
-      const next = buf.indexOf(MAGIC, off + 4)
-      if (next < 0) break
-      off = next
+    let end = buf.indexOf(MAGIC, off + 4)
+    let decoded = null
+    while (true) {
+      const seg = buf.subarray(off, end < 0 ? buf.length : end)
+      try { decoded = zstdDecompressSync(seg); break } catch {}
+      if (end < 0) break
+      end = buf.indexOf(MAGIC, end + 4)
     }
+    if (decoded === null) break
+    frames.push(decoded)
+    if (end < 0) break
+    off = end
   }
   return Buffer.concat(frames).toString('utf8')
 }
@@ -41,11 +48,15 @@ export function findSessionLogs(arg, env = process.env) {
   return out
 }
 
-const CORRECTION_CUES = [
-  '我说了', '我说过', '按设定', '按约定', '为什么你', '你怎么', '你搞错',
-  '不对', '错了', '别老是', '再这样', '要我提醒', '要我骂', '我要骂',
-  '不是这个意思', '我说的是', '你根本没', '说了用', '又这样',
+// 强 cue：本身已带明确纠错语义。
+const STRONG_CUES = [
+  '按设定', '按约定', '为什么你', '你搞错', '别老是', '再这样', '要我提醒',
+  '要我骂', '我要骂', '不是这个意思', '我说的是', '你根本没', '说了用', '又这样',
 ]
+// 弱 cue：单独出现可能只是叙述。例如「我说过……你自己评判最优解，我给你最高权限」
+// 是授权指令而不是纠正（seq=5450 误判）。弱 cue 必须同时出现否定/质问/纠错语义才算命中。
+const WEAK_CUES = ['我说了', '我说过', '你怎么', '不对', '错了']
+const CORRECTION_SEMANTICS = /不要|别|不是|没有|没按|没做|没改|没理解|不对|错了|为什么|怎么|不该|不能|不应该|又/
 
 export const LEDGER = join(dshHome(), 'data', 'dsh-self-iteration', 'corrections.jsonl')
 
@@ -87,7 +98,11 @@ export function userTexts(logPaths) {
 export function detect(items) {
   const hits = []
   for (const it of items) {
-    const cue = CORRECTION_CUES.find((c) => it.text.includes(c))
+    let cue = STRONG_CUES.find((c) => it.text.includes(c))
+    if (!cue) {
+      const weak = WEAK_CUES.find((c) => it.text.includes(c))
+      if (weak && CORRECTION_SEMANTICS.test(it.text)) cue = weak
+    }
     if (cue) hits.push({ seq: it.seq, at: it.at || Date.now(), cue, snippet: it.text.slice(0, 200) })
   }
   return hits
