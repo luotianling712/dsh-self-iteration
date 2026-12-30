@@ -138,7 +138,7 @@ export function apply(ctx, config = {}) {
         // 真实失败标记在 tool/result 的 data.error；tool/call 没有 failed 字段。
         failed = event.data?.error !== undefined
       }
-      if (!skip) recordEvent(session, event, { text, toolName, chars, failed })
+      if (!skip) recordEvent(session, event, { text, toolName, chars, failed, reason: event?.data?.reason })
     } catch {}
     if (!event || event.type !== 'turn/end') return
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE

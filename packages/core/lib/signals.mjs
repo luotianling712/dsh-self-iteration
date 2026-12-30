@@ -80,6 +80,29 @@ export function isFollowUp(prevText = '', curText = '') {
   return b.length >= 3 && hit / b.length >= 0.35
 }
 
+function tokenSet(s) {
+  const t = String(s).toLowerCase()
+  const out = new Set()
+  for (const seg of t.split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
+    if (/[\u3400-\u9fff]/.test(seg)) {
+      const chars = Array.from(seg)
+      for (let i = 0; i + 1 < chars.length; i += 1) out.add(chars[i] + chars[i + 1])
+      if (chars.length === 1) out.add(chars[0])
+    } else if (seg.length >= 2) out.add(seg)
+  }
+  return out
+}
+
+/** 重复要求：与历史某条用户消息高度重合（≥0.7），隐性「上次没做到」信号。 */
+export function isRepeatRequest(prevText = '', curText = '') {
+  const a = tokenSet(prevText)
+  const b = [...tokenSet(curText)]
+  if (!a.size || b.length < 3) return false
+  let hit = 0
+  for (const w of b) if (a.has(w)) hit += 1
+  return hit / b.length >= 0.7
+}
+
 const nowIso = () => new Date().toISOString()
 
 /** 系统生成的 user/message（即使 source.kind=user）不计入用户信号。 */
@@ -107,12 +130,19 @@ export function recordEvent(session, event, opts = {}) {
   // 没有会话 id 的事件无法归轮：不写 'unknown' 占位，避免空轮污染画像。
   if (!sid) return { skipped: true, reason: 'no-session-id' }
   const st = loadState()
-  const cur = st[sid] ?? { lastUserText: '', turnStart: 0, tools: [], toolFailures: 0, assistantChars: 0, assistantMsgs: 0, userChars: 0, followUp: false, events: 0, instructionKind: 'unknown' }
+  const cur = st[sid] ?? { lastUserText: '', prevTexts: [], turnStart: 0, tools: [], toolFailures: 0, assistantChars: 0, assistantMsgs: 0, userChars: 0, followUp: false, switchTopic: false, repeatRequest: false, events: 0, instructionKind: 'unknown' }
   const type = event?.type
   if (type === 'user/message') {
     const text = opts.text ?? ''
-    if (cur.lastUserText && text) cur.followUp = isFollowUp(cur.lastUserText, text)
-    if (text) cur.lastUserText = text
+    if (text) {
+      const prev = cur.lastUserText
+      cur.followUp = prev ? isFollowUp(prev, text) : false
+      // 隐性信号：换题（相邻消息不共享关键词）、重复要求（与更早消息高度重合）。
+      cur.switchTopic = prev ? !cur.followUp : false
+      cur.repeatRequest = (cur.prevTexts ?? []).some((t) => t !== prev && isRepeatRequest(t, text))
+      cur.prevTexts = [...(cur.prevTexts ?? []), text].slice(-5)
+      cur.lastUserText = text
+    }
     cur.userChars += String(text).length
     cur.instructionKind = classifyInstruction(text).kind
     cur.turnStart = cur.turnStart || Date.now()
@@ -133,6 +163,7 @@ export function recordEvent(session, event, opts = {}) {
     cur.events += 1
   } else if (type === 'turn/end') {
     const detail = classifyTaskDetail(cur.lastUserText, cur.tools)
+    const durationMs = cur.turnStart ? Date.now() - cur.turnStart : null
     const rec = {
       at: nowIso(),
       schemaVersion: SCHEMA_VERSION,
@@ -148,7 +179,12 @@ export function recordEvent(session, event, opts = {}) {
       tools: cur.tools.slice(0, 40),
       toolFailures: cur.toolFailures,
       followUp: cur.followUp,
-      durationMs: cur.turnStart ? Date.now() - cur.turnStart : null,
+      switchTopic: cur.switchTopic === true,
+      repeatRequest: cur.repeatRequest === true,
+      fastEnd: durationMs !== null && durationMs < 5000,
+      interrupted: /abort|cancel|interrupt|stop/i.test(String(opts.reason ?? '')),
+      reason: opts.reason ?? '',
+      durationMs,
       events: cur.events,
     }
     const valid = Number(cur.userChars) > 0

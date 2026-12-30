@@ -203,3 +203,18 @@ test('偏好记忆层：静态偏好只留指针、纠正同步、误判不计�
   const after = readPreferences()
   assert.ok(after.some((r) => r.topic === 'no-overreach'))
 })
+
+test('隐性信号：换题、重复要求、快速结束、打断', async () => {
+  const { recordEvent, isRepeatRequest } = await import('../packages/core/lib/signals.mjs')
+  assert.equal(isRepeatRequest('把插件改一下并跑测试', '把插件改一下并跑测试'), true)
+  assert.equal(isRepeatRequest('把插件改一下并跑测试', '今天天气怎么样'), false)
+  const s = { id: 's-implicit' }
+  recordEvent(s, { type: 'user/message' }, { text: '把插件改一下并跑测试' })
+  recordEvent(s, { type: 'user/message' }, { text: '今天天气怎么样' })
+  recordEvent(s, { type: 'user/message' }, { text: '把插件改一下并跑测试' })
+  const r = recordEvent(s, { type: 'turn/end' }, { reason: 'abort' })
+  assert.equal(r.recorded.switchTopic, true)
+  assert.equal(r.recorded.repeatRequest, true)
+  assert.equal(r.recorded.fastEnd, true)
+  assert.equal(r.recorded.interrupted, true)
+})
