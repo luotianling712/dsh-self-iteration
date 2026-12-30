@@ -1,6 +1,6 @@
 // 自迭代宿主：每轮结束自动跑「机检 + 纠正台账」，并把未闭环状态注入 systemPrompt。
 // 注入 API 依据 memory-hub 用法：ctx.systemPrompt.section({ name, order, text: (context) => string })。
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -108,6 +108,10 @@ export function statusText(force = false) {
     const p = readPendingRestart()
     if (p) parts.push(`有补丁待重启生效（${p.patchId || p.file || ''}），重启后由启动自检确认`)
   } catch {}
+  try {
+    const rq = JSON.parse(readFileSync(join(dir, 'reload-request.json'), 'utf8'))
+    if (rq && rq.at) parts.push(`有代码热重载待执行（${rq.from} → ${rq.to}）：plugin_manager set_plugin include:self-iteration enabled=false→true`)
+  } catch {}
   if (sevText && !closeout?.failed) parts.push(sevText)
   // 自适应策略段：由画像 + 本轮用户输入推出，最多 2 条可行动规则（不注入画像原文）。
   let adaptive = ''
@@ -131,6 +135,8 @@ export function apply(ctx, config = {}) {
   try {
     writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'reload-probe-1', fingerprint: coreFingerprint() }), 'utf8')
   } catch {}
+  // apply 即代表已加载当前磁盘代码：清掉巡检留下的热重载请求，避免注入长期挂着旧提示。
+  try { rmSync(join(dir, 'reload-request.json'), { force: true }) } catch {}
   try { bootstrapPreferences() } catch {}
 
   // v4.1 启动自检：上次进程崩溃且留有未生效补丁 → 自动回滚；正常待重启补丁 → 校验后确认或回滚。

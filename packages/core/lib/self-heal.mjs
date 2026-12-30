@@ -95,7 +95,13 @@ export function discover(opts = {}) {
   if (valid.length >= 5 && unknownKind / valid.length > 0.5) out.push({ id: 'baseline-drift', kind: 'behavior', severity: 'low', title: `指令类型 unknown 占 ${Math.round(unknownKind / valid.length * 100)}%（旧信号缺字段或分类未覆盖）`, evidence: `unknown=${unknownKind}/${valid.length}`, rootCause: '旧 schema 信号或新指令类型未覆盖', autoFixable: false })
 
   const co = opts.closeout ?? readCloseout()
-  if (co && co.coreFingerprint && co.coreFingerprint !== coreFingerprint()) out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'high', title: `宿主未加载最新代码（${co.coreFingerprint} ≠ ${coreFingerprint()}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主进程启动后不重载 ESM 模块', autoFixable: false, needsConfirm: '重启 DSH' })
+  const markerFp = probes?.runtime?.markerFingerprint ?? null
+  const diskFp = probes?.runtime?.diskFingerprint ?? coreFingerprint()
+  if (markerFp && markerFp !== diskFp) {
+    out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'high', title: `宿主内存代码落后磁盘（${markerFp} ≠ ${diskFp}）`, evidence: 'apply-marker.json', rootCause: '插件代码已更新但未热重载', autoFixable: false, needsConfirm: '热重载：plugin_manager set_plugin include:self-iteration enabled=false→true' })
+  } else if (co && co.coreFingerprint && co.coreFingerprint !== coreFingerprint()) {
+    out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'high', title: `收尾记录指纹与磁盘不一致（${co.coreFingerprint} ≠ ${coreFingerprint()}）`, evidence: 'closeout.jsonl 最新记录', rootCause: 'closeout 写入后磁盘代码又有变化（下次收尾会更新）', autoFixable: false, needsConfirm: '观察一轮或热重载' })
+  }
   // 不变量 + 生成式枚举（失败项）与失败聚类：发现固定规则覆盖不到的异常。
   const inv = opts.invariants ?? (() => { try { return checkInvariants({ profile }) } catch { return null } })()
   for (const f of inv?.failures ?? []) {

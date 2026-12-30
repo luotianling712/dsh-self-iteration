@@ -81,7 +81,7 @@ test('自愈：宿主指纹不一致列为需确认，不自动修', () => {
   const fp = c.find((x) => x.id === 'host-fingerprint')
   assert.ok(fp)
   assert.equal(fp.autoFixable, false)
-  assert.equal(fp.needsConfirm, '重启 DSH')
+  assert.match(fp.needsConfirm, /热重载|观察一轮/)
 })
 
 test('探针：六域字段齐全并写入 probes.json', () => {

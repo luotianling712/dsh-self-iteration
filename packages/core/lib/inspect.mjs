@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 后台巡检 CLI（v4.1 C/E）：探针 → 发现 → 诊断落盘 → 自动衔接修复(白名单+停机线+观察窗口) → 假设请求/积压升级。
 // 宿主用 setInterval 以子进程调用（不阻塞事件循环），也可手动跑。只对白名单可逆动作动手，其余只记录。
+// 运行时域：内存版本落后磁盘时写热重载请求（不重启，靠 plugin_manager 关开加载）。
 import { collectProbes } from './probes.mjs'
 import { discover, repairOne, readActions } from './self-heal.mjs'
 import { diagnoseAll } from './diagnose.mjs'
@@ -24,6 +25,7 @@ export function inspect({ request = true, autoRepair = true } = {}) {
   const candidates = discover({ probes })
   const diag = diagnoseAll()
   const traces = traceStats(50)
+
   const repaired = []
   if (autoRepair) {
     const auto = candidates.filter((c) => c.autoFixable && c.fixer && !isBlacklisted(c.id) && recentFixedCount(c.id) < STOPLINE)
@@ -37,18 +39,31 @@ export function inspect({ request = true, autoRepair = true } = {}) {
       } catch {}
     }
   }
+
+  const markerFp = probes.runtime?.markerFingerprint ?? null
+  const diskFp = probes.runtime?.diskFingerprint ?? null
+  let reloadRequested = false
+  let reload = null
+  if (markerFp && diskFp && markerFp !== diskFp) {
+    reload = { at, from: markerFp, to: diskFp, action: 'plugin_manager set_plugin include:self-iteration enabled=false -> true', verify: 'DATA_DIR/apply-marker.json fingerprint equals disk coreFingerprint' }
+    try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'reload-request.json'), JSON.stringify(reload, null, 2), 'utf8'); reloadRequested = true } catch {}
+  }
+
   let req = null
   const backlog = diag.needsMoreEvidence
   if (request && !openRequests().length) {
     const brief = buildBrief({ probes, traceStats: traces, candidates, corrections: readCorrections() })
     req = requestHypothesis({ brief, reason: backlog >= 3 ? 'needs-more-evidence-backlog' : 'inspection' })
   }
+
   const report = {
     at,
     candidates: candidates.length,
     diagnosed: diag.diagnosed,
     needsMoreEvidence: diag.needsMoreEvidence,
     repaired,
+    reloadRequested,
+    reload,
     openRequests: openRequests().length,
     requestId: req?.id ?? null,
   }

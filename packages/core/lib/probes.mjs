@@ -64,6 +64,8 @@ export function collectProbes(opts = {}) {
       ),
       memMB: Math.round(process.memoryUsage().rss / 1048576),
       activeResources: typeof process.getActiveResourcesInfo === 'function' ? process.getActiveResourcesInfo().length : null,
+      // 内存里真正加载的版本（apply-marker 由插件每次 apply 写；比 closeout 的磁盘 hash 更接近真值）。
+      markerFingerprint: (() => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'apply-marker.json'), 'utf8')).fingerprint ?? null } catch { return null } })(),
       snapshots: listSnapshots().length,
       pendingRestart: !!readPendingRestart(),
     },

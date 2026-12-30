@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -56,4 +56,14 @@ test('外部事实监控：默认空配置不联网；同 URL 内容变化可检
   const b = await checkExternal({ fetchImpl: fake, targets: [{ id: 'doc', url: 'https://example.com/x' }] })
   assert.equal(b.note, 'changes-detected')
   assert.ok(b.changes.some((c) => c.id === 'doc' && c.changed))
+})
+
+test('运行时域：内存指纹落后磁盘时巡检写热重载请求', async () => {
+  writeFileSync(join(DATA, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), version: 'reload-probe-1', fingerprint: 'aaaa1111' }))
+  const { inspect } = await import('../packages/core/lib/inspect.mjs')
+  const r = inspect({ autoRepair: false, request: false })
+  assert.equal(r.reloadRequested, true)
+  assert.equal(typeof r.reload.from, 'string')
+  const rq = JSON.parse(readFileSync(join(DATA, 'reload-request.json'), 'utf8'))
+  assert.equal(rq.action.includes('enabled=false'), true)
 })
