@@ -300,10 +300,14 @@ export function apply(ctx, config = {}) {
     // 「正文已输出但仍在转圈、紧接着发消息有滞后」。这里用异步 spawn，宿主只等退出事件。
     const child = spawn(process.execPath, [CLOSEOUT, '--json', '--workspace', cwd], {
       cwd,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      // stderr 必须收：收尾子进程若崩溃（未捕获异常），stdout 为空、exit 1，丢掉 stderr 就只剩
+      // 「输出不可解析」这句废话，根因无从查起（2026-12-31 多次误判为「被打断」后改）。
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''
+    let errOut = ''
     child.stdout?.on('data', (d) => { out = (out + d.toString()).slice(-16000) })
+    child.stderr?.on('data', (d) => { errOut = (errOut + d.toString()).slice(-4000) })
     child.on('error', () => {})
     child.on('close', (code, signal) => {
       // 学习闭环：每 5 轮重建一次习惯画像（节流，避免每轮扫全部信号）
@@ -320,6 +324,15 @@ export function apply(ctx, config = {}) {
         }
       } catch {}
       const res = parseCloseoutResult(out, { code, signal })
+      // 非 ok 的收尾留证：stdout/stderr 尾部落盘，避免「不可解析」变成无法追查的死角。
+      if (res.outcome !== 'ok') {
+        try {
+          appendFileSync(join(dir, 'closeout-error.log'), JSON.stringify({
+            at: Date.now(), outcome: res.outcome, exitCode: code ?? null, signal: signal ?? null,
+            stdoutTail: out.slice(-400), stderrTail: errOut.slice(-1200),
+          }) + '\n')
+        } catch {}
+      }
       const correctionsOpen = res.correctionsOpen
       let corr = { added: 0, open: correctionsOpen }
       try { corr = record({ ledger: join(dir, 'corrections.jsonl'), sessionId: session?.id }) } catch {}
@@ -339,7 +352,7 @@ export function apply(ctx, config = {}) {
         correctionsOpen: corr.open,
         severity: res.severity,
         coreFingerprint: LOADED_FINGERPRINT,
-        tail: res.tail,
+        tail: (res.tail + (errOut ? '；stderr=' + errOut.replace(/\s+/g, ' ').slice(-200) : '')).slice(-1800),
       }
       try { appendFileSync(join(dir, 'closeout.jsonl'), JSON.stringify(rec) + '\n') } catch {}
       // 记录先写；效果评估与自愈放在记录之后，自愈用独立子进程跑，不阻塞宿主事件循环。

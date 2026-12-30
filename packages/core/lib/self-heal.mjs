@@ -295,7 +295,7 @@ function rotateOne(file, keep) {
 /** 轮转：各日志保留窗口，旧行归档到 backups/archive-<date>/，防止无限增长。 */
 export function rotateLogs() {
   const out = {}
-  for (const [f, keep] of [['signals.jsonl', 2000], ['actions.jsonl', 500], ['archive.jsonl', 200], ['strategy-effects.jsonl', 1000], ['closeout.jsonl', 500], ['signals.quarantine.jsonl', 500], ['reflections.jsonl', 500], ['rule-candidates.jsonl', 500]]) {
+  for (const [f, keep] of [['signals.jsonl', 2000], ['actions.jsonl', 500], ['archive.jsonl', 200], ['strategy-effects.jsonl', 1000], ['closeout.jsonl', 500], ['closeout-error.log', 200], ['signals.quarantine.jsonl', 500], ['reflections.jsonl', 500], ['rule-candidates.jsonl', 500]]) {
     out[f] = rotateOne(join(DATA_DIR, f), keep)
   }
   return out
