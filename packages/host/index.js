@@ -81,7 +81,13 @@ export function statusText(force = false) {
   const open = countOpen(join(dir, 'corrections.jsonl'))
   const parts = []
   if (open > 0) parts.push(`有 ${open} 条用户纠正未闭环（用 session-correction-check --status 查看）`)
-  if (closeout?.failed) parts.push(`上一轮收尾机检未通过（exit ${closeout.proactiveExit}）`)
+  if (closeout?.failed) {
+    // 文案与判据分离：blocking>0 才是「机检未通过」；ok=false 但 blocking=0（词面自检）不再冒充机检失败。
+    const blocking = Number(closeout?.severity?.blocking ?? 0)
+    parts.push(blocking > 0
+      ? `上一轮收尾机检未通过（blocking ${blocking}，exit ${closeout.proactiveExit}）`
+      : `上一轮收尾词面自检未通过（机检 blocking 0）`)
+  }
   // 指纹：用本进程启动时算的 LOADED_FINGERPRINT 与磁盘当前全模块指纹比，不依赖可能迟到的 closeout 记录。
   const diskFingerprint = coreFingerprint()
   if (LOADED_FINGERPRINT !== diskFingerprint) {

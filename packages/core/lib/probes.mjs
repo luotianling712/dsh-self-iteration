@@ -56,12 +56,20 @@ export function collectProbes(opts = {}) {
       pid: process.pid, uptimeSec: Math.round(process.uptime()), diskFingerprint: diskFp,
       loadedFingerprint: closeout?.coreFingerprint ?? null, fingerprintMatch: !!closeout && closeout.coreFingerprint === diskFp,
       closeoutAt: closeout ? new Date(closeout.at).toISOString() : null,
-      closeoutFresh: !!closeout && (Date.now() - Number(closeout.at)) < 15 * 60000,
+      lastSignalAt: valid.length ? valid[valid.length - 1].at : null,
+      // 空闲期（15 分钟内无有效信号）收尾记录不更新是正常的，不算 stale；否则关机/空闲会持续误报。
+      closeoutFresh: !!closeout && (
+        (Date.now() - Number(closeout.at)) < 15 * 60000
+        || !(valid.length && Date.now() - Date.parse(valid[valid.length - 1].at) < 15 * 60000)
+      ),
+      memMB: Math.round(process.memoryUsage().rss / 1048576),
+      activeResources: typeof process.getActiveResourcesInfo === 'function' ? process.getActiveResourcesInfo().length : null,
       snapshots: listSnapshots().length,
       pendingRestart: !!readPendingRestart(),
     },
     config: {
       dshHome: existsSync(HOME), profilePatch: existsSync(join(HOME, 'profiles', 'desktop', 'cordis.patch.yml')),
+      profilePatchHasInsert: (() => { try { return readFileSync(join(HOME, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8').includes('insert') } catch { return false } })(),
       pluginCordis: existsSync(join(instRoot, 'cordis.patch.yml')),
     },
     memory: {
