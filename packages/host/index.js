@@ -147,7 +147,7 @@ export function apply(ctx, config = {}) {
   // v4.1 后台巡检：空闲定时（默认 30 分钟），子进程执行不阻塞事件循环；unref 避免阻止进程退出。
   let inspectTimer = null
   if (cfg.inspect !== false) {
-    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 30 * 60000))
+    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 60 * 60000))
     inspectTimer = setInterval(() => {
       try {
         const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })

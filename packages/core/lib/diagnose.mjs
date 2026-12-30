@@ -161,6 +161,11 @@ export function readDiagnostics() {
 function record(d) {
   mkdirSync(DATA_DIR, { recursive: true })
   appendFileSync(DIAGNOSTICS, JSON.stringify(d) + '\n', 'utf8')
+  // 轮转：只保留最近 500 条，防止 30/60 分钟巡检让诊断台账无限膨胀。
+  try {
+    const lines = readFileSync(DIAGNOSTICS, 'utf8').trim().split(/\r?\n/).filter(Boolean)
+    if (lines.length > 500) writeFileSync(DIAGNOSTICS, lines.slice(-500).join('\n') + '\n', 'utf8')
+  } catch {}
 }
 
 /** 对当前全部候选跑诊断（宿主巡检与 CLI 共用）。 */

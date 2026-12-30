@@ -10,7 +10,7 @@ import { pickTexts, differenceExperiment } from './experiment.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
 import { traceStats } from './trace.mjs'
 import { readCorrections } from './profile.mjs'
-import { writeFileSync, mkdirSync } from 'node:fs'
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
 
@@ -52,7 +52,12 @@ export function inspect({ request = true, autoRepair = true } = {}) {
 
   // 假设→实验自动衔接：test 里点名规则 id 的假设，自动跑同语料双跑差分并挂回证据。
   const experiments = []
-  const pending = readHypotheses().filter((h) => h.status === 'registered' && !h.experiment && /R\d/.test(String(h.test ?? ''))).slice(0, 2)
+  // 自动实验节流：读会话日志解压较重，最多每小时一次，避免 30/60 分钟巡检反复解压。
+  const lastExpAt = (() => { try { const l = readFileSync(join(DATA_DIR, 'experiments.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean); return l.length ? JSON.parse(l[l.length - 1]).at : null } catch { return null } })()
+  const canExperiment = !lastExpAt || (Date.now() - Date.parse(lastExpAt)) > 3600000
+  const pending = canExperiment
+    ? readHypotheses().filter((h) => h.status === 'registered' && !h.experiment && /R\d/.test(String(h.test ?? ''))).slice(0, 2)
+    : []
   for (const h of pending) {
     const rule = /R\d/.exec(String(h.test))?.[0]
     if (!rule) continue

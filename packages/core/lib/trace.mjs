@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // B 阶段（v4.1）：轨迹级观测。记录每轮的工具序列、耗时、重试、失败，供诊断与假设生成引用。
 // 与 signals（轮级统计）互补：signals 回答“这轮有多重”，traces 回答“这轮怎么做的、哪步慢/错”。
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
 
@@ -54,7 +54,13 @@ export function onTraceEvent(session, event) {
       turnMs: nowMs() - st.startedAt,
     }
     state.set(k, { startedAt: nowMs(), calls: [], pending: new Map(), failures: 0 })
-    try { mkdirSync(DATA_DIR, { recursive: true }); appendFileSync(TRACES, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+    try {
+      mkdirSync(DATA_DIR, { recursive: true })
+      appendFileSync(TRACES, JSON.stringify(rec) + '\n', 'utf8')
+      // 轮转：轨迹最多留 2000 轮，纯本地增长有上限。
+      const lines = readFileSync(TRACES, 'utf8').trim().split(/\r?\n/).filter(Boolean)
+      if (lines.length > 2000) writeFileSync(TRACES, lines.slice(-2000).join('\n') + '\n', 'utf8')
+    } catch {}
     return rec
   }
   return null
