@@ -133,7 +133,7 @@ export function apply(ctx, config = {}) {
   try { mkdirSync(dir, { recursive: true }) } catch {}
   // 热重载探针：每次 apply 写一行标记，用来判定 set_plugin 关开是否重新 import 了新模块代码。
   try {
-    writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'reload-probe-1', fingerprint: coreFingerprint() }), 'utf8')
+    writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'v4.1', fingerprint: coreFingerprint() }), 'utf8')
   } catch {}
   // apply 即代表已加载当前磁盘代码：清掉巡检留下的热重载请求，避免注入长期挂着旧提示。
   try { rmSync(join(dir, 'reload-request.json'), { force: true }) } catch {}

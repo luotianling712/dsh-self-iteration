@@ -71,7 +71,13 @@ export function traceStats(limit = 50) {
   const retries = list.reduce((a, r) => a + (r.retries ?? 0), 0)
   const slowestMs = list.reduce((a, r) => Math.max(a, r.slowestMs ?? 0), 0)
   const avgSteps = list.length ? +(calls / list.length).toFixed(2) : 0
-  return { turns: list.length, calls, failures, retries, slowestMs, avgSteps, failureRate: +(failures / Math.max(calls, 1)).toFixed(3) }
+  const slow = list.map((r) => r.slowestMs ?? 0).filter((x) => x > 0).sort((a, b) => a - b)
+  const pick = (p) => (slow.length ? slow[Math.min(slow.length - 1, Math.floor(p * slow.length))] : 0)
+  return {
+    turns: list.length, calls, failures, retries, slowestMs, avgSteps,
+    failureRate: +(failures / Math.max(calls, 1)).toFixed(3),
+    p50Ms: pick(0.5), p95Ms: pick(0.95), maxMs: slow.length ? slow[slow.length - 1] : 0,
+  }
 }
 
 if (process.argv[1]?.endsWith('trace.mjs')) {

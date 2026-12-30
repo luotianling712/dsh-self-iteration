@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
 import { readCorrections } from './profile.mjs'
+import { topicsOf } from './preferences.mjs'
 
 export const HABITS = join(DATA_DIR, 'habits.jsonl')
 const NEG = /不要|别|禁止|避免|不能|不需要|以后每次|一律|不要再|别再/
@@ -45,7 +46,7 @@ export function habitCase(habit) {
   const cases = {
     pace: { input: '按最优方案一次做完，不要分阶段', expectScene: 'pace' },
     style: { input: '请按我的排版习惯写，数字和单位之间不要加空格', expectScene: 'style' },
-    verify: { input: '改完要实测，不要凭推断说完成', expectScene: 'verify' },
+    verify: { input: '改完要验证，不要没测就说完成', expectScene: 'verify' },
     object: { input: '先确认对象，不要搞错范围', expectScene: 'object' },
     overreach: { input: '不要擅自扩展范围', expectScene: 'overreach' },
     cost: { input: '注意成本，不要无谓消耗 token', expectScene: 'cost' },
@@ -66,6 +67,20 @@ export function registerHabits(list = []) {
 }
 export function readHabits() { return rows(HABITS) }
 export function activeHabits() { return readHabits().filter((h) => h.status === 'active') }
+
+/** 验证用例执行：对每条 active 习惯的 case.input 跑主题识别，确认「学的习惯真能命中场景」。 */
+export function verifyHabits() {
+  const SCENE_TOPIC = { pace: 'pace-once', style: 'style-plain', verify: 'verify-first', object: 'object-first', overreach: 'no-overreach', cost: 'cost-aware' }
+  const rows = activeHabits().map((h) => {
+    const input = h.case?.input ?? ''
+    const expect = h.case?.expectScene ?? h.scene ?? 'general'
+    const topics = topicsOf(input)
+    const topicId = SCENE_TOPIC[expect]
+    const ok = expect === 'general' ? true : topics.some((t) => t === expect || t === topicId || t.split('-')[0] === expect)
+    return { id: h.id, input, expect, topics, ok }
+  })
+  return { total: rows.length, failed: rows.filter((r) => !r.ok).length, rows }
+}
 
 /** 扫描最近的纠正 + 给定文本，提取并登记新习惯（宿主轮末与 CLI 共用）。 */
 export function syncHabits({ texts = [], corrections = null } = {}) {

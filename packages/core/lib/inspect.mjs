@@ -5,7 +5,8 @@
 import { collectProbes } from './probes.mjs'
 import { discover, repairOne, readActions } from './self-heal.mjs'
 import { diagnoseAll } from './diagnose.mjs'
-import { buildBrief, openRequests, requestHypothesis } from './hypothesize.mjs'
+import { buildBrief, openRequests, requestHypothesis, readHypotheses, attachExperiment } from './hypothesize.mjs'
+import { pickTexts, differenceExperiment } from './experiment.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
 import { traceStats } from './trace.mjs'
 import { readCorrections } from './profile.mjs'
@@ -49,6 +50,18 @@ export function inspect({ request = true, autoRepair = true } = {}) {
     try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'reload-request.json'), JSON.stringify(reload, null, 2), 'utf8'); reloadRequested = true } catch {}
   }
 
+  // 假设→实验自动衔接：test 里点名规则 id 的假设，自动跑同语料双跑差分并挂回证据。
+  const experiments = []
+  const pending = readHypotheses().filter((h) => h.status === 'registered' && !h.experiment && /R\d/.test(String(h.test ?? ''))).slice(0, 2)
+  for (const h of pending) {
+    const rule = /R\d/.exec(String(h.test))?.[0]
+    if (!rule) continue
+    try {
+      const e = differenceExperiment({ texts: pickTexts({ limit: 80 }), disable: [rule], label: 'auto:' + h.id })
+      attachExperiment(h.id, { id: e.id, at: e.at, changed: e.changed, rate: e.rate })
+      experiments.push(e.id)
+    } catch {}
+  }
   let req = null
   const backlog = diag.needsMoreEvidence
   if (request && !openRequests().length) {
@@ -64,6 +77,7 @@ export function inspect({ request = true, autoRepair = true } = {}) {
     repaired,
     reloadRequested,
     reload,
+    experiments,
     openRequests: openRequests().length,
     requestId: req?.id ?? null,
   }

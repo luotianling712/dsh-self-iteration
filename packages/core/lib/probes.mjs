@@ -91,6 +91,7 @@ export function collectProbes(opts = {}) {
       fastEnds: recent.filter((s) => s.fastEnd).length, interrupted: recent.filter((s) => s.interrupted).length,
       openCorrections, backtestOk: !!readBacktestReport()?.ok, effectsReport: !!readEffectReport(),
       traceTurns: traceStats(20).turns, openRequests: openRequests().length,
+      traceLatency: (() => { const t = traceStats(50); return { p50Ms: t.p50Ms, p95Ms: t.p95Ms, maxMs: t.maxMs } })(),
     },
     external: { status: 'not-configured', note: '外部事实按需抓取（价格/政策/服务状态），只做变更提醒，不自动改' },
   }

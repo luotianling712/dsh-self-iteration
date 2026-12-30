@@ -61,6 +61,17 @@ export function registerHypothesis({ phenomenon = '', layer = 'unknown', predict
 }
 export function readHypotheses() { return rows(HYPOTHESES) }
 
+/** 把一次实验挂到假设上（自动实验衔接的证据）。 */
+export function attachExperiment(id, experiment = {}) {
+  const all = readHypotheses()
+  const h = all.find((x) => x.id === id)
+  if (!h) return { ok: false, id }
+  h.experiment = experiment
+  mkdirSync(DATA_DIR, { recursive: true })
+  writeFileSync(HYPOTHESES, all.map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8')
+  return { ok: true, id, experiment }
+}
+
 export function registerCheck({ type = 'json-threshold', file = '', pointer = '', op = '>=', value = 0, cmd = '', note = '', hypothesis = '' } = {}) {
   const id = 'chk-' + hash(JSON.stringify({ type, file, pointer, op, value, cmd, note }) + Date.now())
   const rec = { id, at: new Date().toISOString(), type, file, pointer, op, value, cmd, note, hypothesis, lastRun: null, lastOk: null }

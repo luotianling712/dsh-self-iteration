@@ -23,6 +23,22 @@ test('复检只跑单条时不得丢掉其他检查（写回全量）', () => {
   assert.ok(hyp.readChecks().some((c) => c.id === b.id))
 })
 
+test('假设挂实验：attachExperiment 写回证据', () => {
+  const h = hyp.registerHypothesis({ phenomenon: 'auto experiment wiring', layer: 'strategy', test: 'disable R7 twin-run', source: 'unit' })
+  const r = hyp.attachExperiment(h.id, { id: 'exp-x', changed: 3, rate: 0.1 })
+  assert.equal(r.ok, true)
+  const got = hyp.readHypotheses().find((x) => x.id === h.id)
+  assert.equal(got.experiment.id, 'exp-x')
+})
+
+test('习惯验证用例：verifyHabits 全部命中预期场景', async () => {
+  const { registerHabits, verifyHabits } = await import('../packages/core/lib/habits.mjs')
+  registerHabits([{ id: 'h-v', scene: 'verify', avoid: '不要凭推断说完成', source: 'unit' }])
+  const r = verifyHabits()
+  assert.equal(r.failed, 0)
+  assert.ok(r.total >= 1)
+})
+
 test('自动衔接：可修候选经 repairOne 直接修复并写 actions', () => {
   const cand = { id: 'preferences-missing', kind: 'data-health', severity: 'medium', title: '偏好层无 active', evidence: 'preferences=0', rootCause: '未初始化', autoFixable: true, fixer: 'bootstrap-preferences' }
   const r = repairOne(cand)

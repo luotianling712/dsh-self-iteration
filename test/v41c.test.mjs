@@ -67,3 +67,15 @@ test('运行时域：内存指纹落后磁盘时巡检写热重载请求', async
   const rq = JSON.parse(readFileSync(join(DATA, 'reload-request.json'), 'utf8'))
   assert.equal(rq.action.includes('enabled=false'), true)
 })
+
+test('轨迹延迟分布：p50/p95/max 数字齐全', async () => {
+  const { traceStats, onTraceEvent } = await import('../packages/core/lib/trace.mjs')
+  const s = { id: 'lat' }
+  onTraceEvent(s, { type: 'tool/call', data: { name: 'pwsh' } })
+  onTraceEvent(s, { type: 'tool/result', data: {} })
+  onTraceEvent(s, { type: 'turn/end' })
+  const t = traceStats(10)
+  assert.equal(typeof t.p50Ms, 'number')
+  assert.equal(typeof t.p95Ms, 'number')
+  assert.equal(typeof t.maxMs, 'number')
+})
