@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url'
 // 包所在仓库根 = packages/core/lib/../.. = <repo>；工作区根 = 仓库根/../..（仅当仓库位于 <workspace>/projects/<repo> 时）。
 // 这样从任何 cwd（包括宿主的 profile 目录）导入本模块，读取的工具、正例模板、宿主源码都指向同一份单源实现。
 const HERE = dirname(fileURLToPath(import.meta.url))
+// v4.2 修复：本模块在 domains/hub 下，同目录脚本（closeout/self-check）不在 HERE，
+// 而在 core/lib；分域重构后仍写 join(HERE, …) 会让宿主 spawn 出 MODULE_NOT_FOUND（收尾永远「不可解析」）。
+const LIBROOT = resolve(HERE, '..', '..')
 function findRepoRoot(start) {
   let dir = start
   for (let i = 0; i < 8; i += 1) {
@@ -80,13 +83,13 @@ export const TOOLS_DIR = join(WORKSPACE, 'tools')
 const toolImpl = (name) => {
   const wrapper = join(TOOLS_DIR, name)
   // 薄包装只是转发；优先跑同目录实现，避免在未展开工作区布局时把工具解析到错误路径。
-  if (existsSync(join(HERE, name))) return join(HERE, name)
+  if (existsSync(join(LIBROOT, name))) return join(LIBROOT, name)
   return wrapper
 }
 export const TRIAGE = toolImpl('plugin-issue-triage.mjs')
 export const LINT = toolImpl('memory-lint.mjs')
-export const SELF_CHECK = join(HERE, 'proactive-self-check.mjs')
-export const CLOSEOUT = join(HERE, 'closeout.mjs')
+export const SELF_CHECK = join(LIBROOT, 'proactive-self-check.mjs')
+export const CLOSEOUT = join(LIBROOT, 'closeout.mjs')
 
 // 代码指纹：把「宿主进程内存里加载的代码」与「磁盘上的当前代码」区分开。
 // DSH 宿主进程启动后不会重载 ESM 模块，改磁盘文件对运行中的插件不生效；
@@ -95,7 +98,6 @@ export function coreFingerprint() {
   // 覆盖全部加载模块：core/lib 下所有 .mjs + host/index.js。只 hash 内容（不混路径），
   // 改任何模块（含 signals/profile/strategy/self-heal/probes）都会变指纹并提示重启。
   const files = []
-  const LIBROOT = resolve(HERE, '..', '..')
   const walk = (dir, rel) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, e.name)

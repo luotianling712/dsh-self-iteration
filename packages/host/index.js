@@ -22,6 +22,7 @@ import { syncHabits, activeHabits } from '../core/lib/habits.mjs'
 import { evaluateDue } from '../core/lib/evaluate.mjs'
 import { tickObservations } from '../core/lib/observe.mjs'
 import { incidentText } from '../core/lib/incident.mjs'
+import { tasksText, enqueueReload } from '../core/lib/tasks.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -142,7 +143,10 @@ export function statusText(force = false) {
   // 指纹：用本进程启动时算的 LOADED_FINGERPRINT 与磁盘当前全模块指纹比，不依赖可能迟到的 closeout 记录。
   const diskFingerprint = coreFingerprint()
   if (LOADED_FINGERPRINT !== diskFingerprint) {
-    parts.push(`宿主未加载最新代码（内存 ${LOADED_FINGERPRINT} ≠ 磁盘 ${diskFingerprint}），需重启 DSH 才生效`)
+    // v4.2：插件代码已实测可热重载，这条不再叫人重启；由 tasks 队列自动执行重载。
+    // 顺手把重载任务入队（幂等），保证注入里的「已入队列」不是空话。
+    try { enqueueReload({ from: LOADED_FINGERPRINT, to: diskFingerprint }) } catch {}
+    parts.push(`宿主未加载最新代码（内存 ${LOADED_FINGERPRINT} ≠ 磁盘 ${diskFingerprint}），已入执行队列，下一轮自动热重载`)
   }
   const sev = closeout?.severity
   // advisory 里含归属其他功能（记忆中枢/工作区/宿主）的越限，要看但不冒充自迭代未闭环。
@@ -175,7 +179,7 @@ export function statusText(force = false) {
     const inc = incidentText()
     if (inc) parts.push(`未闭环事故：${inc}`)
   } catch {}
-  const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive]
+  const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText()]
     .filter(Boolean).join('')
   cache = { at: now, text }
   return text
@@ -201,7 +205,8 @@ export function apply(ctx, config = {}) {
   // v4.1 后台巡检：空闲定时（默认 30 分钟），子进程执行不阻塞事件循环；unref 避免阻止进程退出。
   let inspectTimer = null
   if (cfg.inspect !== false) {
-    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 60 * 60000))
+    // v4.2 P2：巡检 60 → 10 分钟（宿主定时器，不消耗模型调用），缩短发现延迟。
+    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 10 * 60000))
     inspectTimer = setInterval(() => {
       try {
         const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
@@ -327,7 +332,12 @@ export function apply(ctx, config = {}) {
         if (profileCache.turns >= 5 || Date.now() - profileCache.at > 600000) {
           buildProfile()
           // v4.1 F/G：习惯提取（隐式否定与纠正）与前瞻评估到期结算，随画像节流一起跑，省读盘。
-          try { syncHabits({ texts: learnState.lastUserText ? [learnState.lastUserText] : [] }) } catch {}
+          // v4.2 P3：隐式信号学习——重复要求/追问/换话题时，把该轮用户文本当隐式习惯来源（不问用户）。
+          try {
+            const implicit = (lastSig && (lastSig.repeatRequest || lastSig.followUp || lastSig.switchTopic) && learnState.lastUserText)
+              ? [learnState.lastUserText] : []
+            syncHabits({ texts: learnState.lastUserText ? [learnState.lastUserText] : [], implicitTexts: implicit })
+          } catch {}
           try { evaluateDue() } catch {}
           try { tickObservations() } catch {}
           profileCache.turns = 0

@@ -25,18 +25,22 @@ const hash = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.ch
 function sceneOf(text) { return (SCENES.find(([, re]) => re.test(String(text))) ?? ['general'])[0] }
 
 /** 从否定句与纠正文本里提取条件偏好；同一文案去重，不重复写。 */
-export function extractHabits({ texts = [], corrections = [] } = {}) {
+export function extractHabits({ texts = [], corrections = [], implicitTexts = [] } = {}) {
   const found = []
-  const push = (text, source) => {
+  const push = (text, source, { requireNeg = true, sceneOnly = false } = {}) => {
     const s = String(text).trim()
     if (!s || s.length < 4) return
-    if (!NEG.test(s) && source !== 'correction') return
+    if (requireNeg && !NEG.test(s) && source !== 'correction') return
     const scene = sceneOf(s)
+    // 隐式信号只收能落到具体场景、长度可控的文本，避免把每次追问都记成习惯。
+    if (sceneOnly && scene === 'general') return
+    if (source === 'implicit' && s.length > 120) return
     const avoid = s.slice(0, 80)
     found.push({ id: hash(scene + avoid), scene, avoid, source })
   }
   for (const t of texts) push(t, 'neg-sample')
   for (const c of corrections) push(c.snippet ?? c.cue ?? '', 'correction')
+  for (const t of implicitTexts) push(t, 'implicit', { requireNeg: false, sceneOnly: true })
   const existing = new Set(readHabits().map((h) => h.id))
   return found.filter((h) => !existing.has(h.id))
 }
@@ -83,8 +87,8 @@ export function verifyHabits() {
 }
 
 /** 扫描最近的纠正 + 给定文本，提取并登记新习惯（宿主轮末与 CLI 共用）。 */
-export function syncHabits({ texts = [], corrections = null } = {}) {
-  const fresh = extractHabits({ texts, corrections: corrections ?? readCorrections() })
+export function syncHabits({ texts = [], corrections = null, implicitTexts = [] } = {}) {
+  const fresh = extractHabits({ texts, corrections: corrections ?? readCorrections(), implicitTexts })
   return registerHabits(fresh)
 }
 

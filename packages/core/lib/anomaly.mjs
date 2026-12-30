@@ -2,6 +2,7 @@
 // G1 未预设类别发现器：不依赖手写候选清单，用稳健统计（median/MAD）找「轨迹分布偏离历史基线」。
 // 纯本地计算、零模型调用；偏离本身不等于故障，只产出候选，交给 diagnose/假设生成解读。
 import { readTraces } from './trace.mjs'
+import { readSignals } from './signals.mjs'
 
 const median = (arr) => {
   const s = [...arr].sort((a, b) => a - b)
@@ -41,4 +42,41 @@ export function detectAnomalies({ rows = null, recent = 10, baselineSize = 200, 
 
 if (process.argv[1]?.endsWith('anomaly.mjs')) {
   console.log(JSON.stringify(detectAnomalies(), null, 2))
+}
+
+// v4.2 P2：按任务类型的场景基线。全局基线把「读文件」和「跑长任务」混在一起，
+// 一个慢任务就能把整体拉红；按 signals 的 task 分组比较，才判得准。
+const SIGNAL_METRICS = {
+  durationMs: (r) => r.durationMs ?? 0,
+  toolFailures: (r) => r.toolFailures ?? 0,
+  events: (r) => r.events ?? 0,
+}
+
+export function detectTaskAnomalies({ rows = null, recentPerTask = 5, minHistory = 30, zThreshold = 3 } = {}) {
+  const list = rows ?? readSignals(800)
+  if (list.length < minHistory + recentPerTask) return { ok: false, reason: 'insufficient-history', samples: list.length, deviations: [] }
+  const groups = new Map()
+  for (const r of list) {
+    const t = r.task ?? 'unknown'
+    if (!groups.has(t)) groups.set(t, [])
+    groups.get(t).push(r)
+  }
+  const deviations = []
+  for (const [task, rs] of groups) {
+    if (rs.length < minHistory + recentPerTask) continue
+    const tail = rs.slice(-recentPerTask)
+    const base = rs.slice(0, rs.length - recentPerTask).slice(-200)
+    for (const [name, fn] of Object.entries(SIGNAL_METRICS)) {
+      const bv = base.map(fn)
+      const med = median(bv)
+      const mad = median(bv.map((v) => Math.abs(v - med)))
+      const spread = Math.max(mad, 1)
+      const recent = median(tail.map(fn))
+      const z = (0.6745 * (recent - med)) / spread
+      if (Math.abs(z) >= zThreshold) {
+        deviations.push({ task, metric: name, recent, baseline: med, mad, z: +z.toFixed(2), direction: z > 0 ? 'up' : 'down' })
+      }
+    }
+  }
+  return { ok: true, samples: list.length, tasks: groups.size, deviations }
 }

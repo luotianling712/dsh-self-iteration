@@ -141,6 +141,25 @@ export function discover(opts = {}) {
   } else if (co && co.coreFingerprint && co.coreFingerprint !== coreFingerprint()) {
     out.push({ id: 'host-fingerprint', kind: 'runtime', severity: 'low', title: `收尾记录指纹与磁盘不一致（${co.coreFingerprint} ≠ ${coreFingerprint()}）`, evidence: 'closeout.jsonl 最新记录', rootCause: 'closeout 写入后磁盘代码又有变化（下次收尾会更新）', autoFixable: false, needsConfirm: '观察一轮或热重载' })
   }
+  // v4.2 P2：宿主退出/重启打断的爆发——单次 interrupted 正常，短时间内反复出现说明宿主不稳，
+  // 需要 agent 结合 closeout-error.log 与宿主日志查根因（不是把每次打断都当故障）。
+  try {
+    // 只统计「最近一次修好之后」产生的收尾记录：历史 interrupted 不反复记账，
+    // 修好后又有新打断才能真正复发并再次入队。
+    let baselineAt = 0
+    try {
+      const done = readFileSync(join(DATA_DIR, 'tasks.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean)
+        .map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+        .filter((r) => r.id === 'closeout-interrupted' && r.status === 'done' && r.at)
+      baselineAt = done.length ? Math.max(...done.map((r) => r.at)) : 0
+    } catch {}
+    const recentCo = readFileSync(join(DATA_DIR, 'closeout.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean)
+      .map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+      .filter((r) => (r.at ?? 0) > baselineAt)
+      .slice(-5)
+    const interrupted = recentCo.filter((r) => r.outcome === 'interrupted').length
+    if (recentCo.length >= 2 && interrupted >= 2) out.push({ id: 'closeout-interrupted', kind: 'runtime', severity: 'medium', title: `最近 ${recentCo.length} 次收尾有 ${interrupted} 次被打断`, evidence: 'closeout.jsonl + closeout-error.log', rootCause: '宿主频繁退出/重启或收尾子进程被杀', autoFixable: false, needsConfirm: '查重启窗口与 closeout-error.log，确认是退出打断还是收尾崩溃' })
+  } catch {}
   // 不变量 + 生成式枚举（失败项）与失败聚类：发现固定规则覆盖不到的异常。
   const inv = opts.invariants ?? (() => { try { return checkInvariants({ profile }) } catch { return null } })()
   for (const f of inv?.failures ?? []) {

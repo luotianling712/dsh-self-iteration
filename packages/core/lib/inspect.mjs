@@ -8,10 +8,12 @@ import { diagnoseAll } from './diagnose.mjs'
 import { buildBrief, openRequests, requestHypothesis, readHypotheses, attachExperiment, closeRequest } from './hypothesize.mjs'
 import { planCauses, recordCauses } from './cause-log.mjs'
 import { pickTexts, differenceExperiment } from './experiment.mjs'
-import { detectAnomalies } from './anomaly.mjs'
+import { detectAnomalies, detectTaskAnomalies } from './anomaly.mjs'
 import { startObservation, isBlacklisted } from './observe.mjs'
 import { traceStats, readTraces } from './trace.mjs'
 import { readCorrections } from './profile.mjs'
+import { readSignals } from './signals.mjs'
+import { enqueueCandidates, enqueueReload, pruneTasks } from './tasks.mjs'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
@@ -74,6 +76,22 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
       })
     }
   }
+  // v4.2 P2：按任务类型的场景基线偏离（同样属于未预设类别）。
+  const taskAnomalies = detectTaskAnomalies({ rows: readSignals(800) })
+  if (taskAnomalies.ok) {
+    for (const d of taskAnomalies.deviations) {
+      candidates.push({
+        id: 'anomaly-task:' + d.task + ':' + d.metric,
+        kind: 'behavior',
+        severity: 'medium',
+        title: `任务「${d.task}」${d.metric} 偏离自身基线：${d.recent} vs ${d.baseline}（z=${d.z}）`,
+        evidence: JSON.stringify(d),
+        rootCause: '该任务类型的耗时/失败/步数分布异常，需按场景解读',
+        autoFixable: false,
+        needsConfirm: '按任务类型排障：查该场景的工具序列与失败点，再决定修探针或修流程',
+      })
+    }
+  }
   const diag = diagnoseAll()
   const traces = traceStats(50)
 
@@ -98,6 +116,8 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
   if (markerFp && diskFp && markerFp !== diskFp) {
     reload = { at, from: markerFp, to: diskFp, action: 'plugin_manager set_plugin include:self-iteration enabled=false -> true', verify: 'DATA_DIR/apply-marker.json fingerprint equals disk coreFingerprint' }
     try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'reload-request.json'), JSON.stringify(reload, null, 2), 'utf8'); reloadRequested = true } catch {}
+    // v4.2 P0：重载也从「提示」变成「待办」，由 agent 下一轮自动执行，不问用户。
+    try { enqueueReload({ from: markerFp, to: diskFp }) } catch {}
   }
 
   // 假设→实验自动衔接：test 里点名规则 id 的假设，自动跑同语料双跑差分并挂回证据。
@@ -132,6 +152,13 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
     for (const r of openRequests()) closeRequest(r.id, 'answered')
   }
 
+  // v4.2 P0：可修项入执行队列（白名单修掉的不算），队列由注入交给 agent 自动消费。
+  let queued = []
+  try {
+    queued = enqueueCandidates(candidates.filter((c) => !repaired.includes(c.id)))
+    pruneTasks()
+  } catch {}
+
   const report = {
     at,
     candidates: candidates.length,
@@ -146,6 +173,7 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
     requestId: req?.id ?? null,
     causes: causeLog.recorded,
     causesRequested: causes.requestable,
+    tasks: queued.length,
   }
   try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(join(DATA_DIR, 'inspect-report.json'), JSON.stringify(report, null, 2), 'utf8') } catch {}
   return report
