@@ -13,6 +13,9 @@ import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.m
 import { readEffectReport } from './effects.mjs'
 import { readPreferences } from './preferences.mjs'
 import { readBacktestReport } from './backtest.mjs'
+import { traceStats } from './trace.mjs'
+import { listSnapshots, readPendingRestart } from './snapshots.mjs'
+import { openRequests } from './hypothesize.mjs'
 
 export const PROBES_FILE = join(DATA_DIR, 'probes.json')
 const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -54,6 +57,8 @@ export function collectProbes(opts = {}) {
       loadedFingerprint: closeout?.coreFingerprint ?? null, fingerprintMatch: !!closeout && closeout.coreFingerprint === diskFp,
       closeoutAt: closeout ? new Date(closeout.at).toISOString() : null,
       closeoutFresh: !!closeout && (Date.now() - Number(closeout.at)) < 15 * 60000,
+      snapshots: listSnapshots().length,
+      pendingRestart: !!readPendingRestart(),
     },
     config: {
       dshHome: existsSync(HOME), profilePatch: existsSync(join(HOME, 'profiles', 'desktop', 'cordis.patch.yml')),
@@ -71,6 +76,7 @@ export function collectProbes(opts = {}) {
       repeatRequests: recent.filter((s) => s.repeatRequest).length, switchTopics: recent.filter((s) => s.switchTopic).length,
       fastEnds: recent.filter((s) => s.fastEnd).length, interrupted: recent.filter((s) => s.interrupted).length,
       openCorrections, backtestOk: !!readBacktestReport()?.ok, effectsReport: !!readEffectReport(),
+      traceTurns: traceStats(20).turns, openRequests: openRequests().length,
     },
     external: { status: 'not-configured', note: '外部事实按需抓取（价格/政策/服务状态），只做变更提醒，不自动改' },
   }

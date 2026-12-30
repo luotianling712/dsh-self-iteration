@@ -14,6 +14,12 @@ import { currentStrategy, strategyText } from '../core/lib/strategy.mjs'
 import { bootstrapPreferences, readPreferences, writePreferences, syncFromCorrections, syncFromUserText } from '../core/lib/preferences.mjs'
 import { recordStrategyHit, evaluateEffects } from '../core/lib/effects.mjs'
 import { readCorrections } from '../core/lib/profile.mjs'
+import { onTraceEvent } from '../core/lib/trace.mjs'
+import { markBoot, markClean, crashRecover, readPendingRestart } from '../core/lib/snapshots.mjs'
+import { verifyPendingRestart } from '../core/lib/repair.mjs'
+import { openRequests } from '../core/lib/hypothesize.mjs'
+import { syncHabits } from '../core/lib/habits.mjs'
+import { evaluateDue } from '../core/lib/evaluate.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -21,6 +27,7 @@ export const inject = ['systemPrompt']
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SECTION = 'self-iteration'
 const SELF_HEAL = join(HERE, '..', 'core', 'lib', 'self-heal.mjs')
+const INSPECT = join(HERE, '..', 'core', 'lib', 'inspect.mjs')
 
 let cfg = {}
 // 学习闭环的会话级内存：最近一次用户输入、上轮策略命中情况。
@@ -84,6 +91,15 @@ export function statusText(force = false) {
   const sevText = sev && sev.advisory
     ? `另有 ${sev.advisory} 项归属其他功能的告警（非自迭代自身）`
     : ''
+  // v4.1：巡检待生成假设的请求、待重启生效的补丁，都在注入里提示，避免后台发现的问题被静默堆积。
+  try {
+    const n = openRequests().length
+    if (n > 0) parts.push(`有 ${n} 条巡检待生成假设（简报在 requests.jsonl，用 hypothesize.mjs 登记假设与检查）`)
+  } catch {}
+  try {
+    const p = readPendingRestart()
+    if (p) parts.push(`有补丁待重启生效（${p.patchId || p.file || ''}），重启后由启动自检确认`)
+  } catch {}
   if (sevText && !closeout?.failed) parts.push(sevText)
   // 自适应策略段：由画像 + 本轮用户输入推出，最多 2 条可行动规则（不注入画像原文）。
   let adaptive = ''
@@ -105,13 +121,39 @@ export function apply(ctx, config = {}) {
   try { mkdirSync(dir, { recursive: true }) } catch {}
   try { bootstrapPreferences() } catch {}
 
+  // v4.1 启动自检：上次进程崩溃且留有未生效补丁 → 自动回滚；正常待重启补丁 → 校验后确认或回滚。
+  try { crashRecover() } catch {}
+  try { verifyPendingRestart() } catch {}
+  markBoot()
+
+  // v4.1 后台巡检：空闲定时（默认 30 分钟），子进程执行不阻塞事件循环；unref 避免阻止进程退出。
+  let inspectTimer = null
+  if (cfg.inspect !== false) {
+    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 30 * 60000))
+    inspectTimer = setInterval(() => {
+      try {
+        const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore' })
+        child.on('error', () => {})
+      } catch {}
+    }, ms)
+    try { inspectTimer.unref?.() } catch {}
+  }
+
   if (typeof ctx?.systemPrompt?.section === 'function') {
     ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
   }
 
   if (typeof ctx?.on !== 'function') return
+  try {
+    ctx.on('dispose', () => {
+      try { if (inspectTimer) clearInterval(inspectTimer) } catch {}
+      markClean()
+    })
+  } catch {}
 
   ctx.on('session/event', (session, event) => {
+    // v4.1 轨迹级观测（工具序列/耗时/重试/失败）：供诊断与假设生成引用，不写 signals。
+    try { onTraceEvent(session, event) } catch {}
     // 信号采集：每轮的类型/工具/追问/体量，全部落 signals.jsonl（学习习惯的唯一原料）。
     try {
       let text = ''
@@ -167,6 +209,9 @@ export function apply(ctx, config = {}) {
         profileCache.turns += 1
         if (profileCache.turns >= 5 || Date.now() - profileCache.at > 600000) {
           buildProfile()
+          // v4.1 F/G：习惯提取（隐式否定与纠正）与前瞻评估到期结算，随画像节流一起跑，省读盘。
+          try { syncHabits({ texts: learnState.lastUserText ? [learnState.lastUserText] : [] }) } catch {}
+          try { evaluateDue() } catch {}
           profileCache.turns = 0
           profileCache.at = Date.now()
         }
