@@ -36,3 +36,14 @@
 - 自动改代码的准入已落地为代码（无检查拒绝修补、影子验证、启动自检回滚），尚未对真实生产代码发起补丁（避免在未重启前制造待生效改动）。
 - 假设生成不额外调用模型：由宿主写简报 + 注入提示，助手读简报登记假设；预算口径见方案第四节。
 - 公开回归集（benchmark.mjs 的 15 条）仍作回归守卫；锚集用前瞻登记评估，不依赖保管方。
+
+## 2026-12-30 19:57 补齐三处机制断裂（不依赖数据积累）
+
+- a 自动衔接：`self-heal.mjs` 导出 `FIXERS` 与 `repairOne()`；`inspect.mjs` 对 autoFixable+有 fixer+未拉黑+停机线（同 id 已修 3 次）未触发的候选直接修复，成功后 `startObservation()` 开观察窗口。
+- b 习惯注入：`strategyText(strategy, { habits })` 命中场景时追加【习惯】段（最多 2 条）；host 注入时传 `activeHabits()`。
+- c 观察窗口：新增 `observe.mjs`，修复后 N 轮内 `reproCheck` 复现 → repeated + 拉黑 + 写反思；到期无复现 → verified；无法判定 → unverifiable。
+- d 升级路径：needs-more-evidence 积压 ≥3 时，巡检写 `needs-more-evidence-backlog` 请求，不再静默堆积。
+- 测试 52/52 通过；安装副本 57 个必需文件 0 不一致；真实数据 `inspect.mjs` 跑通（候选 1、repaired 0、请求 1）；机检 ok、blocking 0。
+- 待重启：宿主仍是 `0cc36b4581e2`，磁盘已是 `4c3e06a183c6`，重启后自动衔接与习惯注入才在进程内生效。
+- 判据口径（用户 2026-12-30 再次强调）：系统 = DSH + 插件 + 助手自身；边界是「用户零干涉」，不是「助手零主动」。助手读简报、登记假设、按准入修代码属系统内执行，不计为依赖人。
+

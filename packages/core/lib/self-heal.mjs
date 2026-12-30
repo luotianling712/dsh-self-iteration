@@ -104,7 +104,7 @@ export function discover(opts = {}) {
   return out
 }
 
-const FIXERS = {
+export const FIXERS = {
   'quarantine-signals': {
     files: ['signals.jsonl'],
     apply() {
@@ -179,6 +179,43 @@ const FIXERS = {
     apply() { rotateOne(QUARANTINE, 500) },
     verify() { return lineCount(QUARANTINE) <= 500 },
   },
+}
+
+/** 单候选修复执行（巡检自动衔接用）：备份 → 应用 → 验证 → 失败回滚，写 actions/reflections。 */
+export function repairOne(cand, opts = {}) {
+  const at = nowIso()
+  const stamp = at.replace(/[:.]/g, '-')
+  const base = { at, id: cand.id, kind: cand.kind, severity: cand.severity, title: cand.title, evidence: cand.evidence, rootCause: cand.rootCause }
+  const fixer = cand.autoFixable ? (opts.fixers?.[cand.fixer] ?? FIXERS[cand.fixer]) : null
+  if (!fixer) {
+    const rec = { ...base, action: 'none', status: cand.needsConfirm ? 'needs-confirm' : 'observe', needsConfirm: cand.needsConfirm ?? null }
+    try { appendFileSync(ACTIONS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+    return rec
+  }
+  const backup = []
+  for (const f of fixer.files ?? []) {
+    const p = join(DATA_DIR, f)
+    const existed = existsSync(p)
+    let dst = null
+    if (existed) { mkdirSync(join(BACKUPS, stamp), { recursive: true }); dst = join(BACKUPS, stamp, f); copyFileSync(p, dst) }
+    backup.push({ file: f, existed, dst })
+  }
+  let verified = false
+  let error = null
+  try { fixer.apply() } catch (e) { error = String((e && e.message) || e).slice(0, 200) }
+  if (!error) { try { verified = !!fixer.verify() } catch (e) { error = String((e && e.message) || e).slice(0, 200) } }
+  let rolledBack = false
+  if (!verified) {
+    for (const b of [...backup].reverse()) {
+      const p = join(DATA_DIR, b.file)
+      try { if (b.existed && b.dst) copyFileSync(b.dst, p); else rmSync(p, { force: true }) } catch {}
+    }
+    rolledBack = true
+    try { appendFileSync(REFLECTIONS, JSON.stringify({ at: nowIso(), topic: cand.id, cause: error ?? 'verify-failed', lesson: `修复动作 ${cand.fixer} 未通过验证，已回滚`, nextTime: '检查修复前置条件与验证用例，不自动重试' }) + '\n', 'utf8') } catch {}
+  }
+  const rec = { ...base, action: cand.fixer, status: verified ? 'fixed' : 'failed-rolled-back', verified, rolledBack, error, backup: backup.map((b) => b.file) }
+  try { appendFileSync(ACTIONS, JSON.stringify(rec) + '\n', 'utf8') } catch {}
+  return rec
 }
 
 function lineCount(f) { try { return readFileSync(f, 'utf8').trim().split(/\r?\n/).filter(Boolean).length } catch { return 0 } }
@@ -271,7 +308,7 @@ export function runSelfHealing(opts = {}) {
   const stamp = at.replace(/[:.]/g, '-')
   let probes = null
   try { probes = collectProbes() } catch {}
-  const candidates = discover({ ...opts, probes })
+  const candidates = opts.candidates ?? discover({ ...opts, probes })
   const actions = []
   let fixed = 0, failed = 0, skipped = 0
   for (const c of candidates) {

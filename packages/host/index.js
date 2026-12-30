@@ -18,8 +18,9 @@ import { onTraceEvent } from '../core/lib/trace.mjs'
 import { markBoot, markClean, crashRecover, readPendingRestart } from '../core/lib/snapshots.mjs'
 import { verifyPendingRestart } from '../core/lib/repair.mjs'
 import { openRequests } from '../core/lib/hypothesize.mjs'
-import { syncHabits } from '../core/lib/habits.mjs'
+import { syncHabits, activeHabits } from '../core/lib/habits.mjs'
 import { evaluateDue } from '../core/lib/evaluate.mjs'
+import { tickObservations } from '../core/lib/observe.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -106,7 +107,7 @@ export function statusText(force = false) {
   try {
     const lastSig = readSignals(1).slice(-1)[0] ?? null
     const strat = currentStrategy(learnState.lastUserText, { context: { repeat: !!lastSig?.repeatRequest, toolFail: (lastSig?.toolFailures ?? 0) >= 2, openCorr: open > 0 } })
-    adaptive = strategyText(strat)
+    adaptive = strategyText(strat, { habits: activeHabits() })
     if (strat) learnState.lastTier = strat.tier
   } catch {}
   const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive]
@@ -212,6 +213,7 @@ export function apply(ctx, config = {}) {
           // v4.1 F/G：习惯提取（隐式否定与纠正）与前瞻评估到期结算，随画像节流一起跑，省读盘。
           try { syncHabits({ texts: learnState.lastUserText ? [learnState.lastUserText] : [] }) } catch {}
           try { evaluateDue() } catch {}
+          try { tickObservations() } catch {}
           profileCache.turns = 0
           profileCache.at = Date.now()
         }

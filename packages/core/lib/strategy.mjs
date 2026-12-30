@@ -87,9 +87,21 @@ export function deriveStrategy(profile, userText = '', opts = {}) {
 }
 
 /** 注入文本：只在有可行动规则时才注入，空数组返回空串（不污染上下文）。 */
-export function strategyText(strategy) {
+function habitMatches(scene, s) {
+  if (scene === 'pace' || scene === 'object') return s.instruction === 'instruction' || s.instruction === 'authorization'
+  if (scene === 'verify' || scene === 'cost' || scene === 'overreach') return s.tier === 'engineering'
+  if (scene === 'style') return s.verbosity === 'too-verbose' || !!s.topHotspot
+  return true
+}
+
+/** 注入文本：可行动规则（最多 2 条）+ 命中的条件习惯（最多 2 条，来自 habits.jsonl）。 */
+export function strategyText(strategy, opts = {}) {
   if (!strategy || !strategy.rules?.length) return ''
-  return `【自适应】${strategy.rules.slice(0, 2).join('；')}。`
+  const base = `【自适应】${strategy.rules.slice(0, 2).join('；')}。`
+  const habits = (opts.habits ?? []).filter((h) => h && h.status === 'active')
+  const matched = habits.filter((h) => habitMatches(h.scene, strategy)).slice(0, 2)
+  if (!matched.length) return base
+  return base + `【习惯】${matched.map((h) => h.want || `避免${String(h.avoid ?? '').slice(0, 40)}`).join('；')}。`
 }
 
 export function currentStrategy(userText = '', opts = {}) {
