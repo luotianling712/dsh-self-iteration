@@ -95,7 +95,17 @@ export function discover(opts = {}) {
         : '设置 DSH_SELF_ITERATION_MIRROR_HOME 或 DATA_DIR/home-mirror.json 指向可用备份家目录',
     })
   }
-  if (probes?.config && probes.config.profilePatch === false && !dr.present) out.push({ id: 'config-missing', kind: 'config', severity: 'high', title: 'profile 配置文件缺失', evidence: 'cordis.patch.yml 不存在', rootCause: 'DSH profile 配置缺失', autoFixable: false, needsConfirm: '检查 DSH profile 配置' })
+  if (probes?.config && probes.config.profilePatch === false && !dr.present) {
+    // 归因提示：配置缺失同时记忆为 0，多半不是「没写配置」，而是家目录被替换/清空（2026-12-30 误诊点）。
+    const memZero = probes?.memory?.memoryFiles === 0
+    out.push({
+      id: 'config-missing', kind: 'config', severity: 'high', title: 'profile 配置文件缺失',
+      evidence: memZero ? 'cordis.patch.yml 不存在，且 memory 下 md 数为 0' : 'cordis.patch.yml 不存在',
+      rootCause: memZero ? '疑似家目录被替换/清空（配置与记忆同时缺失），而非单点配置丢失' : 'DSH profile 配置缺失',
+      autoFixable: false,
+      needsConfirm: memZero ? '核对 ~/.dsh 是否仍指向原家目录（junction/镜像），再走保险库或镜像恢复' : '检查 DSH profile 配置',
+    })
+  }
   if (probes?.memory && probes.memory.memoryDirExists === false && !dr.present) out.push({ id: 'memory-missing', kind: 'memory', severity: 'medium', title: '记忆目录缺失', evidence: 'memory 目录不存在', rootCause: 'DSH 记忆目录未初始化', autoFixable: false, needsConfirm: '检查记忆中枢/DSH_HOME' })
   if (probes?.runtime && probes.runtime.closeoutFresh === false && probes.runtime.closeoutAt) out.push({ id: 'closeout-stale', kind: 'runtime', severity: 'low', title: `收尾记录超过15分钟未更新（${probes.runtime.closeoutAt}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主可能未运行/未触发收尾', autoFixable: false, needsConfirm: '检查宿主是否在运行' })
 

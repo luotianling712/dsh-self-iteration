@@ -24,8 +24,10 @@ jobs:
         if: failure()
         run: |
           if [ -f "$RUNNER_TEMP/node-test.log" ]; then
-            MSG=$(tail -c 2500 "$RUNNER_TEMP/node-test.log" | tr '\n' '|' | sed 's/::/[:]/g')
-            echo "::error title=node-test-failure::$MSG"
+            # 优先列出失败用例名（每行以 ✖ 开头），只有末尾摘要时再回退 tail。
+            FAILS=$(grep -E '^(✖|not ok)' "$RUNNER_TEMP/node-test.log" | head -n 12 | tr '\n' '|' | sed 's/::/[:]/g')
+            if [ -z "$FAILS" ]; then FAILS=$(tail -c 2000 "$RUNNER_TEMP/node-test.log" | tr '\n' '|' | sed 's/::/[:]/g'); fi
+            echo "::error title=node-test-failure::$FAILS"
           else
             echo "::error title=node-test-failure::log missing"
           fi
