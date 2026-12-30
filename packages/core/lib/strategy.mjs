@@ -100,7 +100,8 @@ function habitMatches(scene, s) {
 export function strategyText(strategy, opts = {}) {
   if (!strategy || !strategy.rules?.length) return ''
   const base = `【自适应】${strategy.rules.slice(0, 2).join('；')}。`
-  const habits = (opts.habits ?? []).filter((h) => h && h.status === 'active')
+  // 场景未识别的习惯（general）不参与注入：避免把「不要这样做」这类无场景偏好塞进任意轮次。
+  const habits = (opts.habits ?? []).filter((h) => h && h.status === 'active' && h.scene !== 'general')
   const matched = habits.filter((h) => habitMatches(h.scene, strategy)).slice(0, 2)
   if (!matched.length) return base
   return base + `【习惯】${matched.map((h) => h.want || `避免${String(h.avoid ?? '').slice(0, 40)}`).join('；')}。`

@@ -69,6 +69,8 @@ test('习惯注入：命中场景时追加【习惯】段，不传则不注入',
   const text = strategyText(strat, { habits: [{ status: 'active', scene: 'verify', avoid: '不要凭推断说完成' }] })
   assert.ok(text.includes('【习惯】'))
   assert.ok(text.includes('避免不要凭推断说完成'))
+  // 无场景习惯不注入
+  assert.equal(strategyText(strat, { habits: [{ status: 'active', scene: 'general', avoid: '不要这样做' }] }).includes('【习惯】'), false)
 })
 
 test('巡检：autoRepair=false 时只诊断与记录，不改数据', () => {
