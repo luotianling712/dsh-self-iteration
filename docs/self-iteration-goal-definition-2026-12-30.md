@@ -58,18 +58,21 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 
 开放发现受观测面限制；自评自只能靠前瞻评估与回填收敛；DSH 自身代码改动需重启（插件代码可热重载）；成本与响应性二选一。
 
-## 六、当前进度快照（2026-12-30 22:00 实测）
+## 六、当前进度快照（2026-12-31 01:55 实测）
 
 | 项 | 数据 |
 |---|---|
-| 测试 | 91/91（含 CI-like 空 home 环境） |
+| 测试 | 96/96（`npm test`，含 CI-like 空 home 环境） |
 | 机检 | ok、blocking 0、pass 33、advisory 5（全属 memory-hub） |
 | 判据 1 | 已达成（R7 误触发：实验 → 假设 → 修 → 检查 → 回测/隐藏/实验验证） |
-| 判据 2 | `eval-83a5d9a39a` 已登记，待真实 20 轮结算 |
+| 判据 2 | **已达成**：`eval-83a5d9a39a` 29 轮真实样本结算 met（toolFailureRate 0.025 ≤ 0.05、followUpRate 0 ≤ 0.1）；2026-12-31 修好「结算不落盘」（此前周复核 criteria2 恒为 met=0） |
 | 判据 3 | 数据域已自动修（preferences-missing）；策略域已闭环；运行时域热重载链路已通 |
-| 观察窗口 | 待真实轮次推进 |
-| 邻近层 | CI 两 job success（`32d90ad`）；ci-watch 记录 `ci-status.json`（kind=delivery） |
+| 观察窗口 | 4 条完成结算（`install-drift` verified；3 条 `signals-state-dirty` unverifiable） |
+| 邻近层 | CI 两 job success（`3e6ac8f`），`ci-status.json` 已更新；`6872f3f`（评估落盘修复）推送后待 CI |
+| 宿主加载 | `apply-marker.loaded` 与磁盘 `coreFingerprint()` 一致（重启后核验） |
 | GitHub | `origin/master` 同步，`origin/master..HEAD` 为 0 |
+
+三条「基本达成」判据（1/2/3）当前全部满足；周复核 `weekly-review.json` 记为 `criteria1.met`、`criteria2.met=1`、`criteria3.met`。
 
 ## 七、验收命令
 
