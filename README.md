@@ -1,29 +1,31 @@
 # dsh-self-iteration
 
-DeepSeek Harness 的自迭代运行时：把「发现 → 判定 → 修复 → **可审计撤销**」四环接成一套可安装的插件，而不是一堆手动脚本。
+DeepSeek Harness 的自迭代运行时（v4.1）：把「发现 → 诊断 → 实验 → 修复 → 验证 → 学习」接成一套可安装、可回滚、可审计的插件。
 
 ## 它做什么
 
-- **判定**：判据引擎（DSL 模板 + 注册表 + 冻结锚集）对真实树跑检查，输出 `blocking` / `advisory` 分级结果。
-- **感知**：Cordis 宿主挂 `session/event`，每轮结束自动跑收尾检查；有未闭环项就在下一轮开头提醒。
-- **纠错**：用户纠正会被结构化成台账（`corrections.jsonl`），每条必须指定「晚于该纠错的机制文件」才算闭环。
-- **撤销**：判据/锚样本/迁移都可撤，且每次撤销留痕可回放。
+- **感知**：六域探针（runtime/config/memory/plugins/behavior/external）+ 轮级信号 + 轨迹（工具序列/耗时/重试）+ 轨迹分布偏离检测（不依赖手写清单）。
+- **诊断**：每个候选至少两条竞争假设，带可执行复现（`diagnose.mjs --repro`，exit 0 = 问题仍在）；规则类问题用同语料双跑实验（`experiment.mjs`）证实。
+- **修复**：数据类白名单自动修（备份→应用→验证→失败回滚）；代码类走影子副本 `node --check`+检查+快照，写生产后热重载。
+- **验证**：5 轮观察窗口（复现即拉黑）、前瞻登记评估（内容哈希锁定、未来 20 轮结算）、回归集/隐藏集不退化。
+- **安全**：全量快照与一键回滚、崩溃自愈（boot/clean + pending-restart）、同类修复停机线、`apply-marker` 版本真值。
+- **学习**：纠正与隐式否定沉淀为条件偏好（带验证用例），命中场景才注入。
 
 ## 它不做什么
 
-- 不做外部事实自动抓取（账户计费、政策、价格）。
-- 不会在需要授权的动作上替你决策（插件代码、删除合并、门限数值、对外发布）。
-- 不承诺「不用人确认就改一切」——目标是「自己发现、自己提修、自己验证、自动回滚」。
+- 外部事实只读监控：配置了 `external-targets.json` 才抓取，变更只提醒，不改任何东西。
+- 不自动改 `base system prompt` 与判据门限单源（改坏会失去判断基准），其余自身代码可自动改（影子+检查+回滚+热重载）。
+- 不承诺「一次改完就永远正确」——目标是「自己发现、自己修、自己验证、坏了能回滚」。
 
 ## 安装
 
 ```bash
 # 从 npm（发布后）
-plugin_manager install_bundle  dsh-self-iteration@0.1.0
+plugin_manager install_bundle  dsh-self-iteration@0.2.0
 
 # 或从本地 tarball
 npm pack
-plugin_manager install_bundle  ./dsh-self-iteration-0.1.0.tgz
+plugin_manager install_bundle  ./dsh-self-iteration-0.2.0.tgz
 ```
 
 安装后在 profile patch 里会出现 `id: self-iteration`，可用 `list_plugins` 确认。
