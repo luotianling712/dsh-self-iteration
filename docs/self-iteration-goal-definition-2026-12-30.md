@@ -68,7 +68,7 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 | 判据 2 | **已达成**：`eval-83a5d9a39a` 29 轮真实样本结算 met（toolFailureRate 0.025 ≤ 0.05、followUpRate 0 ≤ 0.1）；2026-12-31 修好「结算不落盘」（此前周复核 criteria2 恒为 met=0） |
 | 判据 3 | 数据域已自动修（preferences-missing）；策略域已闭环；运行时域热重载链路已通 |
 | 观察窗口 | 4 条完成结算（`install-drift` verified；3 条 `signals-state-dirty` unverifiable） |
-| 收尾口径 | `closeout.jsonl` 记 `outcome`（`ok`/`failed`/`interrupted`/`parse-error`）；宿主退出/重启打断收尾子进程记 `interrupted`，不再冒充机检失败（2026-12-31 修，假设 `hyp-62325ac166`） |
+| 收尾口径 | `closeout.jsonl` 记 `outcome`（`ok`/`failed`/`interrupted`/`parse-error`）；打断记 `interrupted` 不冒充机检失败。根因（2026-12-31 实测）：宿主 `process.execPath` 是 Electron 可执行文件，`ELECTRON_RUN_AS_NODE` 只在 DSH 工具子进程环境里出现，宿主 `spawn` 起来的是 GUI 实例（stdout 空/exit 1）——已改为所有子进程显式 `env: { ELECTRON_RUN_AS_NODE:'1' }`，不靠继承；非 ok 记录留 `closeout-error.log`（stdout/stderr 尾部） |
 | 邻近层 | CI 两 job success（`3e6ac8f`），`ci-status.json` 已更新；`6872f3f`（评估落盘修复）推送后待 CI |
 | 宿主加载 | `apply-marker.loaded` 与磁盘 `coreFingerprint()` 一致（重启后核验） |
 | GitHub | `origin/master` 同步，`origin/master..HEAD` 为 0 |
