@@ -22,6 +22,9 @@
 
 ## 检查
 
-- `npm test`：89/89（分域后补了递归扫描的 install-drift 与 fingerprint）。
+- `npm test`：91/91（分域后补了递归扫描的 install-drift 与 fingerprint）。
 - `coreFingerprint` 与 `requiredFiles` 都改成**递归扫描 core/lib**（含 domains），否则移动后的模块改动不会触发「需重启」提示。
-- `check-repo-invariants` 全过。
+- `node tools/check-repo-invariants.mjs` 全过：I3/I6/I8 原有项，另加
+  - **I9 域归属单源**：顶层旧路径只能是纯转发垫片（目标必须存在、不得写逻辑）；顶层同名实现与 `domains/` 重复即判单源破坏。
+  - **I10 归属文档覆盖**：`domains/{hub,dsh}` 下每个模块名都必须出现在本文件，防新增域模块不登记。
+- CI（`.github/workflows/ci.yml`）在 push/PR 上跑 Node 22/24 双版本测试 + 本检查 + `npm pack`，实测全绿。

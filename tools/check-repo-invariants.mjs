@@ -51,6 +51,51 @@ function walk(dir, out = []) {
   hasTest ? ok('I8 CI 覆盖', `${wf.length} 个 workflow，含测试步骤`) : bad('I8 CI 覆盖', '没有 workflow 跑测试')
 }
 
+// I9：domains 分域——旧路径只能是纯转发垫片，实现单源在 domains/
+{
+  const libDir = join(REPO, 'packages', 'core', 'lib')
+  const top = readdirSync(libDir).filter((f) => f.endsWith('.mjs'))
+  const domNames = new Set()
+  for (const d of ['domains/hub', 'domains/dsh']) {
+    const p = join(libDir, d)
+    if (existsSync(p)) for (const f of readdirSync(p).filter((x) => x.endsWith('.mjs'))) domNames.add(f)
+  }
+  const offenders = []
+  const strip = (text) => text.split(/\r?\n/).filter((l) => {
+    const t = l.trim()
+    return t && !t.startsWith('//')
+  }).join('\n').trim()
+  for (const f of top) {
+    const body = strip(readFileSync(join(libDir, f), 'utf8'))
+    const m = body.match(/^export\s+\*\s+from\s+['"]\.\/domains\/([^'"]+)['"]/)
+    if (m) {
+      if (body !== `export * from './domains/${m[1]}'`) offenders.push(`${f} 垫片含多余语句`)
+      if (!existsSync(join(libDir, 'domains', m[1]))) offenders.push(`${f} 垫片目标不存在：${m[1]}`)
+    } else if (domNames.has(f)) {
+      offenders.push(`${f} 顶层实现与 domains 同名模块重复（单源破坏）`)
+    }
+  }
+  offenders.length ? bad('I9 域归属单源', offenders.join(' | ')) : ok('I9 域归属单源', '顶层实现唯一，旧路径垫片纯转发')
+}
+
+// I10：归属文档必须覆盖 domains 下全部模块
+{
+  const docPath = join(REPO, 'docs', 'module-ownership.md')
+  if (!existsSync(docPath)) bad('I10 归属文档覆盖', '缺 docs/module-ownership.md')
+  else {
+    const doc = readFileSync(docPath, 'utf8')
+    const missing = []
+    for (const d of ['domains/hub', 'domains/dsh']) {
+      const p = join(REPO, 'packages', 'core', 'lib', d)
+      if (!existsSync(p)) { missing.push(`缺域目录 ${d}`); continue }
+      for (const f of readdirSync(p).filter((x) => x.endsWith('.mjs'))) {
+        if (!doc.includes(f.slice(0, -4))) missing.push(`${d}/${f}`)
+      }
+    }
+    missing.length ? bad('I10 归属文档覆盖', missing.join(', ')) : ok('I10 归属文档覆盖', 'domains 模块全部在 docs/module-ownership.md 中登记')
+  }
+}
+
 // I1：工作区 tools 薄包装（仅当工作区存在时检查）
 {
   const workspaceTools = join(REPO, '..', '..', 'tools')
