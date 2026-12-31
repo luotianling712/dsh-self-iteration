@@ -15,7 +15,9 @@
 |---|---|
 | `packages/core/lib/tasks.mjs`（新） | 执行队列：`tasks.jsonl`；幂等（同 id 已有 open 则跳过）；停机线（24h 内同 id failed≥3 拒绝）；`markRunning/Done/Failed`；`tasksText()` 注入文本；`pruneTasks()` |
 | `packages/core/lib/inspect.mjs` | 候选入队（白名单修掉的除外）；重载请求同时入队；report 加 `tasks` |
-| `packages/host/index.js` | 指纹不一致时自动 `enqueueReload`；注入追加 `tasksText()`（【自迭代待办】）；巡检默认 60→10 分钟 |
+| `packages/host/index.js` | 指纹不一致时自动 `enqueueReload`；注入追加 `tasksText()`（【自迭代待办】）；巡检默认先改 10 分钟、2026-12-31 已回退 60 分钟 |
+| `packages/core/lib/domains/hub/hub-metrics.mjs` | 新增 `hostCoreFingerprint`（宿主模块图口径）；`apply-marker.loaded` 与它比较，避免子进程模块改动误报 |
+| `packages/core/lib/ci-watch.mjs` | `resolveRepo`：从安装副本取不到 origin 时回退源码仓库（修复 `no-repo`） |
 | `packages/core/lib/domains/hub/hub-metrics.mjs` | **真根因修复**：`CLOSEOUT`/`SELF_CHECK` 原用 `join(HERE,…)`，而本模块在 `domains/hub`，路径不存在 → 宿主 spawn 得到 `MODULE_NOT_FOUND`，收尾长期被记 `interrupted/failed`；改到 `LIBROOT` |
 | `packages/core/lib/self-heal.mjs` | `closeout-interrupted` 候选：只统计「最近一次同 id done 之后」的收尾记录，历史不反复记账 |
 | `packages/core/lib/anomaly.mjs` | `detectTaskAnomalies`：按 signals 的 task 分组的场景基线（全局基线不再把不同任务混在一起） |
@@ -30,6 +32,8 @@
 - **宿主 turn/end 实证**：2026-12-31 02:46:27 `closeout.jsonl` 新增 `outcome:"ok"`、`exitCode:0`、`failed:false`、`pass 33 / blocking 0 / advisory 5`、`coreFingerprint:"bc66e820cf86"`。此前 42 条无 outcome、9 条 interrupted（stderr 均为 `Cannot find module …/domains/hub/closeout.mjs`）。这是插件第一次在真实 turn/end 上收尾成功。
 - **队列闭环**：巡检生成 2 条待办（host-fingerprint / closeout-interrupted）→ 注入【自迭代待办】→ 执行重载与路径修复 → `tasks.mjs done` 写回 → 再巡检 `tasks: 0`。
 - **注入**：`【自迭代待办】N 条待执行（不需要询问用户，用户零干涉）` + 执行约定；指纹修复后「宿主未加载最新代码」消失。
+- **指纹口径**：热重载后 `apply-marker.loaded == fingerprint == 5b4eb06f4872`（hostCoreFingerprint），子进程模块改动不再误报；纠正 seq=2071 已 `closeEntry` 闭环（open=0）。
+- **CI**：修复 `resolveRepo` 后推送 `b4df67f`，`ci-watch` 实测 `skipped:false`、sha `b4df67f`、两 job 绿。
 
 ## 验收命令
 

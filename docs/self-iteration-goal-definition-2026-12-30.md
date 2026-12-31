@@ -82,7 +82,9 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 | 执行队列 | `tasks.jsonl` + `tasks.mjs`；巡检/诊断的可修项入队，`turn/end` 注入【自迭代待办】给 agent，下一轮自动消费并写回；幂等、停机线 24h/3 次 |
 | 自动生效 | 指纹不一致自动入队重载；插件代码热重载实测可用（同 pid 往返），文案不再要求用户重启 |
 | 收尾真根因 | `hub-metrics` 在 `domains/hub` 却用 `join(HERE,'closeout.mjs')` → `MODULE_NOT_FOUND`；改到 `LIBROOT` 后 `closeout --json` 实跑 `ok=true blocking 0 pass 33` |
-| 发现面 | 巡检 60→10 分钟；`detectTaskAnomalies` 按任务类型场景基线；`closeout-interrupted` 只算上次修复之后的记录 |
+| 发现面 | 巡检默认 60 分钟（v4.2 试过 10 分钟，2026-12-31 已回退，`inspectIntervalMs` 可覆盖）；`detectTaskAnomalies` 按任务类型场景基线（minHistory 15、mad=0 不判）；`closeout-interrupted` 只算上次修复之后的记录 |
+| 宿主指纹 | `hostCoreFingerprint`：只哈希宿主模块图（host/index.js + 宿主直接 import 的 core 模块），子进程模块改动不再误报「未加载」；`apply-marker.loaded` 与它比较 |
+| CI 观察 | `ci-watch` 从安装副本取不到 origin（`no-repo`）已修：`resolveRepo` 回退源码仓库；推送后实测 `skipped:false`、sha `b4df67f`、两 job 绿 |
 | 学习入口 | habits 接受隐式文本（重复要求/追问/换话题），只收具体场景 |
 | 测试 | 110/110（tasks 6 + v42 3 + paths 3） |
 
