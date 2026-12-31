@@ -186,8 +186,22 @@ export function liveInjection(opts = {}) {
   for (const dir of [join(memoryDir, '_user'), ...(opts.projectDirs ?? findProjectDirs(memoryDir))]) {
     const idxFile = join(dir, 'MEMORY.md')
     if (!existsSync(idxFile)) continue
+    // 软静音（disabled: true）的条目仍留在 MEMORY.md，但不注入；读索引行时必须排除，
+    // 否则注入读数虚高（2026-12-31 实测 count 166 而实际注入少 3 条）。
+    const muted = new Set()
+    try {
+      for (const n of readdirSync(dir)) {
+        if (!n.endsWith('.md') || n === 'MEMORY.md') continue
+        const head = readFileSync(join(dir, n), 'utf8').split('\n---')[0]
+        if (/^disabled:\s*true/m.test(head)) muted.add(n.replace(/\.md$/i, ''))
+      }
+    } catch {}
     for (const line of readFileSync(idxFile, 'utf8').split(/\r?\n/)) {
-      if (/^- \[[^\]]+\]\([^)]+\.md\)/.test(line)) lines.push(line)
+      const m = /^- \[[^\]]+\]\([^)]+\.md\)/.exec(line)
+      if (!m) continue
+      const file = (line.match(/^- \[[^\]]+\]\(([^)]+)\.md\)/)?.[1] ?? '').split('/').pop()
+      if (file && muted.has(file)) continue
+      lines.push(line)
     }
   }
   const rawBytes = lines.reduce((s, l) => s + Buffer.byteLength(l + '\n', 'utf8'), 0)
