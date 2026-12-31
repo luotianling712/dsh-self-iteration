@@ -122,7 +122,9 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 | 测试余量 | `host.test.mjs` 的 `waitFor` 上限 15s → 45s；判据未放宽 | 收尾单跑 14.4–15.0s，全量并行时 15s 仅余约 0.4s（5 次里 3 次超时） |
 | 清理 | 备份后删除生产候选队列里的测试伪候选 `class-20261231-004`（来自临时目录 `si-data-root-*` 的 `data-root-lost` 事故） | 队列恢复 3 条（1 rejected / 2 adopted） |
 
-验收：`node --test` 116/116（新增 `test/isolation.test.mjs` 4 例）；`check-repo-invariants` 全过；安装副本与源码 80 个文件 0 差异，`hostCoreFingerprint=9bfca4238387`，热重载后 `apply-marker.loaded=9bfca4238387`；`closeout --json` 实跑 `ok=true`、`proactiveExit=0`、`blocking=0`、`recallStrong=0`。
+验收：`node --test` 117/117（新增 `test/isolation.test.mjs` 5 例）；`check-repo-invariants` 全过；安装副本与源码 80 个文件 0 差异，`hostCoreFingerprint=9bfca4238387`，热重载后 `apply-marker.loaded=9bfca4238387`；`closeout --json` 实跑 `ok=true`、`proactiveExit=0`、`blocking=0`、`recallStrong=0`。
+
+CI 首轮（e37d05a）暴露 `canSyncInstallCopy` 在无工作区布局的 Linux runner 上把真实仓库误判为非规范仓库；已改为无工作区布局时认「带 `.git` 且包名为 `dsh-self-iteration`」的工作树，归档副本仍拒绝，并在 `isolation.test.mjs` 补该形态用例。修复提交 `3c2f066` 的 CI 两 job（node 22/24）均 success、invariants 全过。
 
 ## 七、验收命令
 
