@@ -52,7 +52,7 @@ const SIGNAL_METRICS = {
   events: (r) => r.events ?? 0,
 }
 
-export function detectTaskAnomalies({ rows = null, recentPerTask = 5, minHistory = 30, zThreshold = 3 } = {}) {
+export function detectTaskAnomalies({ rows = null, recentPerTask = 5, minHistory = 15, zThreshold = 3 } = {}) {
   const list = rows ?? readSignals(800)
   if (list.length < minHistory + recentPerTask) return { ok: false, reason: 'insufficient-history', samples: list.length, deviations: [] }
   const groups = new Map()
@@ -70,6 +70,8 @@ export function detectTaskAnomalies({ rows = null, recentPerTask = 5, minHistory
       const bv = base.map(fn)
       const med = median(bv)
       const mad = median(bv.map((v) => Math.abs(v - med)))
+      // 基线全同值（mad=0）时任何波动都会被放大成天文 z；这类场景不判，避免小样本误报。
+      if (mad === 0) continue
       const spread = Math.max(mad, 1)
       const recent = median(tail.map(fn))
       const z = (0.6745 * (recent - med)) / spread

@@ -2,13 +2,25 @@
 // CI 观察：本地对 GitHub Actions 无感知，巡检主动查最近提交的 check-runs（匿名 API，只提醒不自动改）。
 // 结果落 DATA_DIR/ci-status.json；probes/discover 读它，让「CI 红了要人提醒」变成自发现。
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPO_ROOT } from './hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE } from './hub-metrics.mjs'
 import { DATA_DIR } from './data-dir.mjs'
 
 const API = 'https://api.github.com'
 export const CI_STATUS = join(DATA_DIR, 'ci-status.json')
+
+/**
+ * 运行态安装在 profile/node_modules 下，从安装副本取不到 origin（不是 git 仓库），
+ * 直接拿 REPO_ROOT 会得到 no-repo。按候选顺序找真正的源码仓库。
+ */
+export function resolveRepo({ repo = null } = {}) {
+  const candidates = [repo, process.env.DSH_SELF_ITERATION_SOURCE, REPO_ROOT, join(WORKSPACE, 'projects', 'dsh-self-iteration')].filter(Boolean)
+  for (const c of candidates) {
+    try { if (existsSync(join(c, '.git', 'HEAD'))) return c } catch {}
+  }
+  return repo ?? REPO_ROOT
+}
 
 export function repoSlug({ repo = REPO_ROOT } = {}) {
   try {
@@ -23,8 +35,9 @@ export function headSha({ repo = REPO_ROOT } = {}) {
 
 /** 查 HEAD 的 CI 结论；网络/权限问题一律 skipped（不制造假告警）。 */
 export async function checkCi({ repo = REPO_ROOT, slug = null, sha = null, fetchImpl = globalThis.fetch } = {}) {
-  const full = slug ?? repoSlug({ repo })
-  const head = sha ?? headSha({ repo })
+  const target = resolveRepo({ repo })
+  const full = slug ?? repoSlug({ repo: target })
+  const head = sha ?? headSha({ repo: target })
   if (!full || !head) return { ok: true, skipped: true, reason: 'no-repo' }
   if (typeof fetchImpl !== 'function') return { ok: true, skipped: true, reason: 'no-fetch' }
   try {
