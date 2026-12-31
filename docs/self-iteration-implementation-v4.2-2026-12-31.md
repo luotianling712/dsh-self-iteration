@@ -1,4 +1,4 @@
-# 自迭代 v4.2 实施记录（2026-12-31）
+﻿# 自迭代 v4.2 实施记录（2026-12-31）
 
 > 目标定义见 `docs/self-iteration-goal-definition-2026-12-30.md`（第六节已同步）。提交 `3cb5e07`。
 
@@ -28,7 +28,7 @@
 ## 真实验证
 
 - **热重载**：同一宿主 pid 14608，`loaded` 与磁盘往返一致（`931678bb99bc` → `f5bbe0518a9e` → 回滚 `931678bb99bc` → `bc66e820cf86` 等），全程未重启 DSH。
-- **收尾机检**：修复后实跑 `closeout.mjs --json --workspace F:\deepseek-work` → `ok=true`、`blocking 0`、`pass 33`、`advisory 5`（全属记忆中枢）。这是收尾第一次真正执行。
+- **收尾机检**：修复后实跑 `closeout.mjs --json --workspace <工作区目录>` → `ok=true`、`blocking 0`、`pass 33`、`advisory 5`（全属记忆中枢）。这是收尾第一次真正执行。
 - **宿主 turn/end 实证**：2026-12-31 02:46:27 `closeout.jsonl` 新增 `outcome:"ok"`、`exitCode:0`、`failed:false`、`pass 33 / blocking 0 / advisory 5`、`coreFingerprint:"bc66e820cf86"`。此前 42 条无 outcome、9 条 interrupted（stderr 均为 `Cannot find module …/domains/hub/closeout.mjs`）。这是插件第一次在真实 turn/end 上收尾成功。
 - **队列闭环**：巡检生成 2 条待办（host-fingerprint / closeout-interrupted）→ 注入【自迭代待办】→ 执行重载与路径修复 → `tasks.mjs done` 写回 → 再巡检 `tasks: 0`。
 - **注入**：`【自迭代待办】N 条待执行（不需要询问用户，用户零干涉）` + 执行约定；指纹修复后「宿主未加载最新代码」消失。
@@ -41,7 +41,7 @@
 npm test
 node packages/core/lib/tasks.mjs list
 node packages/core/lib/inspect.mjs
-node packages/core/lib/closeout.mjs --json --workspace F:\deepseek-work
+node packages/core/lib/closeout.mjs --json --workspace <工作区目录>
 ```
 
 ## 残余（不随本轮消失）
@@ -49,3 +49,4 @@ node packages/core/lib/closeout.mjs --json --workspace F:\deepseek-work
 - 无人对话时没有 agent，代码类修复只能等下一次会话轮自动执行；宿主内能做的白名单修复与巡检不受影响。
 - 改 DSH 自身（asar 内）代码仍必须重启整個 DSH。
 - 自评自只能靠前瞻评估与回填收敛。
+
