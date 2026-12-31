@@ -148,7 +148,8 @@ export function discover(opts = {}) {
         evidence: 'closeout.jsonl 最新记录 tail',
         rootCause: '记忆中枢容量/质量门超限（零余量），属 DSH 其他功能',
         autoFixable: false,
-        needsConfirm: '无损项（lint/description/元数据/索引登记）可由 agent 直接修；合并/删除/门限改需用户确认',
+        // 2026-12-31 口径：其他功能属系统内、助手全权负责；安全阀是快照/留痕/回归检查，不是等用户确认。
+        needsConfirm: '可由 agent 全权执行：无损项直接修；合并/软静音/产品门限调整先快照、附依据、留痕可回滚；自评判据门限只提案不自动改',
       })
     }
   } catch {}
