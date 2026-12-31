@@ -13,6 +13,7 @@ import { severityOf } from './severity.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 import { recordIncident, closeIncident } from './incident.mjs'
 import { detectUserCredentials, tryRestoreCredentials, runCredentialsScript, backupDue, noteBackupAt } from './user-credentials.mjs'
+import { runHubMaintenance } from './hub-maintenance.mjs'
 
 const W = process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
@@ -162,6 +163,17 @@ export async function runCloseout(opts = {}) {
     incidentCandidates = { error: String((e && e.message) || e).slice(0, 100) }
   }
   const ledger = opts.ledger || CORRECTIONS_LEDGER
+  // 确定性维护（无模型、不等会话轮）：笔记 triggers、skill 元数据在收尾进程内直接修；
+  // 记忆 description 涉及语义判断，默认只报候选数，不自动改。
+  let hubMaintenance = null
+  try {
+    if (opts.autoRepair !== false) {
+      const hm = runHubMaintenance({ workspace })
+      hubMaintenance = { notes: hm.notes?.changed?.length ?? 0, skills: hm.skills?.changed?.length ?? 0, descriptionCandidates: hm.memory?.changed?.length ?? 0 }
+      const n = hubMaintenance.notes + hubMaintenance.skills
+      if (n > 0) issues.push('机检 [advisory/self] hub-maintenance：已自动修 ' + n + ' 项（笔记 triggers / skill 元数据）')
+    }
+  } catch (e) { hubMaintenance = { error: String((e && e.message) || e).slice(0, 100) } }
   const open = listOpen(readLedger(ledger))
   for (const r of open) issues.push('未闭环纠正 seq=' + r.seq + '：' + (r.snippet ?? r.cue ?? ''))
 
@@ -196,6 +208,7 @@ export async function runCloseout(opts = {}) {
     workspace,
     proactiveExit,
     proactiveChecks: proactiveChecks.length,
+    hubMaintenance,
     severity: severity.counts,
     correctionsOpen: open.length,
     recallStrong,
