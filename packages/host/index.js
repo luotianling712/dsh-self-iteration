@@ -202,11 +202,11 @@ export function apply(ctx, config = {}) {
   try { verifyPendingRestart() } catch {}
   markBoot()
 
-  // v4.1 后台巡检：空闲定时（默认 30 分钟），子进程执行不阻塞事件循环；unref 避免阻止进程退出。
+  // v4.1 后台巡检：空闲定时（默认 60 分钟），子进程执行不阻塞事件循环；unref 避免阻止进程退出。
   let inspectTimer = null
   if (cfg.inspect !== false) {
-    // v4.2 P2：巡检 60 → 10 分钟（宿主定时器，不消耗模型调用），缩短发现延迟。
-    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 10 * 60000))
+    // 间隔恢复默认 60 分钟（v4.2 曾改 10 分钟，用户要求回退）；要更短走 cfg.inspectIntervalMs，不改代码。
+    const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 60 * 60000))
     inspectTimer = setInterval(() => {
       try {
         const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
