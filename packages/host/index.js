@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { record } from '../core/lib/corrections.mjs'
-import { WORKSPACE, coreFingerprint } from '../core/lib/domains/hub/hub-metrics.mjs'
+import { WORKSPACE, hostCoreFingerprint } from '../core/lib/domains/hub/hub-metrics.mjs'
 import { CLOSEOUT } from '../core/lib/domains/hub/hub-metrics.mjs'
 import { recordEvent, isSystemUserText, readSignals } from '../core/lib/signals.mjs'
 import { buildProfile } from '../core/lib/profile.mjs'
@@ -89,7 +89,8 @@ const learnState = { lastUserText: '', lastTier: '', strategyHits: 0, strategyTu
 // profile 重建节流：每 5 轮或间隔 10 分钟重建一次，避免每轮扫 300 条信号。
 const profileCache = { at: 0, turns: 0 }
 // 本进程加载代码的指纹（启动时算一次）；与磁盘当前指纹不一致 = 宿主没重载代码。
-const LOADED_FINGERPRINT = coreFingerprint()
+// 只比宿主模块图：子进程模块（ci-watch/anomaly/inspect）改了不需要宿主重载。
+const LOADED_FINGERPRINT = hostCoreFingerprint()
 const dataDir = () =>
   cfg.dataDir || process.env.DSH_SELF_ITERATION_DATA_DIR || join(homedir(), '.dsh', 'data', 'dsh-self-iteration')
 
@@ -141,7 +142,7 @@ export function statusText(force = false) {
       : `上一轮收尾词面自检未通过（机检 blocking 0）`)
   }
   // 指纹：用本进程启动时算的 LOADED_FINGERPRINT 与磁盘当前全模块指纹比，不依赖可能迟到的 closeout 记录。
-  const diskFingerprint = coreFingerprint()
+  const diskFingerprint = hostCoreFingerprint()
   if (LOADED_FINGERPRINT !== diskFingerprint) {
     // v4.2：插件代码已实测可热重载，这条不再叫人重启；由 tasks 队列自动执行重载。
     // 顺手把重载任务入队（幂等），保证注入里的「已入队列」不是空话。
@@ -191,7 +192,7 @@ export function apply(ctx, config = {}) {
   try { mkdirSync(dir, { recursive: true }) } catch {}
   // 热重载探针：每次 apply 写一行标记，用来判定 set_plugin 关开是否重新 import 了新模块代码。
   try {
-    writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'v4.1', fingerprint: coreFingerprint(), loaded: LOADED_FINGERPRINT }), 'utf8')
+    writeFileSync(join(dir, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: 'v4.2', fingerprint: hostCoreFingerprint(), loaded: LOADED_FINGERPRINT }), 'utf8')
   } catch {}
   // apply 即代表已加载当前磁盘代码：清掉巡检留下的热重载请求，避免注入长期挂着旧提示。
   try { rmSync(join(dir, 'reload-request.json'), { force: true }) } catch {}

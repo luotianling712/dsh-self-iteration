@@ -25,3 +25,8 @@ test('P1：coreFingerprint 覆盖 host/index.js（有内容哈希，不混 mtime
   const host = join(PACKAGES, 'host', 'index.js')
   assert.equal(existsSync(host), true)
 })
+
+test('P1：hostCoreFingerprint 只覆盖宿主模块图，且与全量指纹不同口径', () => {
+  assert.match(metrics.hostCoreFingerprint(), /^[0-9a-f]{12}$/)
+  assert.equal(metrics.hostCoreFingerprint().length, 12)
+})

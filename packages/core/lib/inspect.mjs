@@ -110,7 +110,8 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
   }
 
   const markerFp = probes.runtime?.markerFingerprint ?? null
-  const diskFp = probes.runtime?.diskFingerprint ?? null
+  // 判「宿主是否需要重载」只看宿主模块图；全量 diskFingerprint 含子进程模块，会误报。
+  const diskFp = probes.runtime?.hostDiskFingerprint ?? probes.runtime?.diskFingerprint ?? null
   let reloadRequested = false
   let reload = null
   if (markerFp && diskFp && markerFp !== diskFp) {

@@ -120,6 +120,24 @@ export function coreFingerprint() {
   }
   return h.digest('hex').slice(0, 12)
 }
+
+// v4.2：宿主「是否需要重载」只看宿主模块图（host/index.js + 它直接 import 的 core 模块）。
+// 供宿主子进程使用的模块（ci-watch、anomaly、inspect 等）改了不需要宿主重载——子进程每次从磁盘读。
+// 不区分会导致「改了子进程模块 → 全量指纹变 → 注入永远说未加载」的误报。
+const HOST_ENTRY_MODULES = [
+  'domains/hub/hub-metrics', 'tasks', 'corrections', 'signals', 'profile', 'strategy', 'preferences',
+  'effects', 'trace', 'snapshots', 'repair', 'hypothesize', 'habits', 'evaluate', 'observe', 'incident', 'data-dir',
+]
+export function hostCoreFingerprint() {
+  const files = [['host', resolve(LIBROOT, '..', '..', 'host', 'index.js')]]
+  for (const n of HOST_ENTRY_MODULES) files.push(['lib/' + n, join(LIBROOT, n + '.mjs')])
+  const h = createHash('sha256')
+  for (const [key, f] of files) {
+    try { h.update(key + ':' + createHash('sha256').update(readFileSync(f)).digest('hex')) }
+    catch { h.update(key + ':missing') }
+  }
+  return h.digest('hex').slice(0, 12)
+}
 export const LEDGER = join(WORKSPACE, 'logs', 'plugin-runtime-issues.md')
 // 实现单源：薄包装只是转发，读源码/源码目录时必须指向本包的真实实现。
 export const CORE_LIB = resolve(HERE, '..', '..')

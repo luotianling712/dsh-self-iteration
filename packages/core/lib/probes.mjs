@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { DATA_DIR } from './data-dir.mjs'
-import { REPO_ROOT, WORKSPACE, coreFingerprint } from './domains/hub/hub-metrics.mjs'
+import { REPO_ROOT, WORKSPACE, coreFingerprint, hostCoreFingerprint } from './domains/hub/hub-metrics.mjs'
 import { readSignals, isValidSignal } from './signals.mjs'
 import { readProfile, readCorrections, isMisjudgedCorrection } from './profile.mjs'
 import { readEffectReport } from './effects.mjs'
@@ -57,15 +57,18 @@ export function collectProbes(opts = {}) {
   const missingInstalled = REQUIRED.filter((f) => !existsSync(join(instRoot, f)))
   const mismatched = REQUIRED.filter((f) => existsSync(join(srcRoot, f)) && existsSync(join(instRoot, f)) && hash(join(srcRoot, f)) !== hash(join(instRoot, f)))
   const diskFp = coreFingerprint()
+  const hostDiskFp = hostCoreFingerprint()
   // 内存里真正加载的版本：apply-marker 由插件每次 apply 写；比 closeout（磁盘 hash）更接近真值。
-  const markerFp = (() => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'apply-marker.json'), 'utf8')).fingerprint ?? null } catch { return null } })()
+  const marker = (() => { try { return JSON.parse(readFileSync(join(DATA_DIR, 'apply-marker.json'), 'utf8')) } catch { return null } })()
+  // loaded 才是「内存里加载的模块版本」；fingerprint 是写 marker 那一刻的磁盘值，不能当内存值用。
+  const loadedFp = marker?.loaded ?? null
   const probes = {
     at,
     runtime: {
-      pid: process.pid, uptimeSec: Math.round(process.uptime()), diskFingerprint: diskFp,
-      loadedFingerprint: markerFp ?? closeout?.coreFingerprint ?? null,
-      fingerprintMatch: !!(markerFp && markerFp === diskFp),
-      closeoutFingerprintMatch: !!(closeout && closeout.coreFingerprint === diskFp),
+      pid: process.pid, uptimeSec: Math.round(process.uptime()), diskFingerprint: diskFp, hostDiskFingerprint: hostDiskFp,
+      loadedFingerprint: loadedFp,
+      fingerprintMatch: !!(loadedFp && loadedFp === hostDiskFp),
+      closeoutFingerprintMatch: !!(closeout && closeout.coreFingerprint === hostDiskFp),
       closeoutAt: closeout ? new Date(closeout.at).toISOString() : null,
       lastSignalAt: valid.length ? valid[valid.length - 1].at : null,
       // 空闲期（15 分钟内无有效信号）收尾记录不更新是正常的，不算 stale；否则关机/空闲会持续误报。
@@ -76,7 +79,7 @@ export function collectProbes(opts = {}) {
       memMB: Math.round(process.memoryUsage().rss / 1048576),
       activeResources: typeof process.getActiveResourcesInfo === 'function' ? process.getActiveResourcesInfo().length : null,
       // 内存里真正加载的版本（apply-marker 由插件每次 apply 写；比 closeout 的磁盘 hash 更接近真值）。
-      markerFingerprint: markerFp,
+      markerFingerprint: loadedFp,
       // CI 观察结果（ci-watch 写 ci-status.json；缺文件视为未知，不误报）
       ciFailing: (() => { try { const s = JSON.parse(readFileSync(join(DATA_DIR, 'ci-status.json'), 'utf8')); return s && s.ok === false } catch { return false } })(),
       snapshots: listSnapshots().length,

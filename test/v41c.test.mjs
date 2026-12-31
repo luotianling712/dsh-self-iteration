@@ -59,7 +59,7 @@ test('外部事实监控：默认空配置不联网；同 URL 内容变化可检
 })
 
 test('运行时域：内存指纹落后磁盘时巡检写热重载请求', async () => {
-  writeFileSync(join(DATA, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), version: 'reload-probe-1', fingerprint: 'aaaa1111' }))
+  writeFileSync(join(DATA, 'apply-marker.json'), JSON.stringify({ at: new Date().toISOString(), version: 'reload-probe-1', fingerprint: 'aaaa1111', loaded: 'aaaa1111' }))
   const { inspect } = await import('../packages/core/lib/inspect.mjs')
   const r = inspect({ autoRepair: false, request: false })
   assert.equal(r.reloadRequested, true)
