@@ -1,7 +1,7 @@
 {
   "name": "dsh-self-iteration",
-  "version": "0.2.0",
-  "description": "Self-iteration runtime for DeepSeek Harness (v4.1): six-domain probes, scheduled inspection, competing-hypothesis diagnosis with executable repro, twin-run experiments, snapshot rollback and crash recovery, observation windows, forward-registered evaluation, hot-reload via plugin_manager, and read-only external-fact monitoring.",
+  "version": "0.3.0",
+  "description": "Self-iteration runtime for DeepSeek Harness (v4.2 + G7): six-domain probes, scheduled inspection, execution queue, competing-hypothesis diagnosis with executable repro, twin-run experiments, snapshot rollback and crash recovery, observation windows, forward-registered evaluation, hot-reload via plugin_manager, read-only external-fact monitoring, and self-repair (credential/resource-loss detection, incident-to-candidate, always-on system definition).",
   "keywords": ["dsh", "dsh-plugin", "self-iteration", "self-healing", "observability"],
   "type": "module",
   "license": "MIT",
@@ -25,7 +25,7 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "check:invariants": "node tools/check-repo-invariants.mjs",
-    "pack:all": "node tools/pack-packages.mjs"
+    "pack:all": "npm pack"
   },
   "files": [
     "index.js",
@@ -35,6 +35,8 @@
     "packages/core",
     "packages/host",
     "README.md",
+    "CHANGELOG.md",
+    "VERSIONING.md",
     "LICENSE",
     "THIRD-PARTY-NOTICES.md"
   ],

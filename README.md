@@ -1,6 +1,6 @@
 # dsh-self-iteration
 
-DeepSeek Harness 的自迭代运行时（v4.1）：把「发现 → 诊断 → 实验 → 修复 → 验证 → 学习」接成一套可安装、可回滚、可审计的插件。
+DeepSeek Harness 的自迭代运行时（v4.2 + G7）：把「发现 → 诊断 → 实验 → 修复 → 验证 → 学习」接成一套可安装、可回滚、可审计的插件。包版本与内部阶段代号的区别见 `VERSIONING.md`（当前对外版本 0.3.0）。
 
 ## 它做什么
 
@@ -10,6 +10,7 @@ DeepSeek Harness 的自迭代运行时（v4.1）：把「发现 → 诊断 → �
 - **验证**：5 轮观察窗口（复现即拉黑）、前瞻登记评估（内容哈希锁定、未来 20 轮结算）、回归集/隐藏集不退化。
 - **安全**：全量快照与一键回滚、崩溃自愈（boot/clean + pending-restart）、同类修复停机线、`apply-marker` 版本真值。
 - **学习**：纠正与隐式否定沉淀为条件偏好（带验证用例），命中场景才注入。
+- **自修（G7）**：每轮收尾检测用户凭据（`~/.ssh`、`~/.oci`）与资源基线（会话里用过的路径消失即报）；事故自动转成类别候选并进入执行队列；系统定义常驻注入。
 
 ## 它不做什么
 
@@ -21,11 +22,11 @@ DeepSeek Harness 的自迭代运行时（v4.1）：把「发现 → 诊断 → �
 
 ```bash
 # 从 npm（发布后）
-plugin_manager install_bundle  dsh-self-iteration@0.2.0
+plugin_manager install_bundle  dsh-self-iteration@0.3.0
 
 # 或从本地 tarball
 npm pack
-plugin_manager install_bundle  ./dsh-self-iteration-0.2.0.tgz
+plugin_manager install_bundle  ./dsh-self-iteration-0.3.0.tgz
 ```
 
 安装后在 profile patch 里会出现 `id: self-iteration`，可用 `list_plugins` 确认。
@@ -42,7 +43,7 @@ plugin_manager install_bundle  ./dsh-self-iteration-0.2.0.tgz
 
 ## 数据与隐私
 
-- **只读本机会话日志与本机台账，不外传任何数据**；包内不含用户数据，也没有网络请求。
+- **只读本机会话日志与本机台账，不外传用户数据**；包内不含用户数据。除只读的 GitHub CI 状态查询与配置后的外部事实监控外，不发起网络请求。
 - 台账里的摘要会截断；路径以 `~/.dsh` 抽象表达，不写死本机绝对路径。
 - 运行期状态全部落在 `dataDir`，可直接删除重置。
 
@@ -61,12 +62,14 @@ test/            节点测试；fixtures 内放脱敏会话样例，CI 可独立
 ```bash
 npm test                    # 节点测试（含契约与幂等）
 npm run check:invariants    # 仓库不变量（薄包装纯 export、不写死本机路径等）
-npm run pack:all            # 打包子包与 bundle
+npm run pack:all            # 打包 bundle（= npm pack，产出 dsh-self-iteration-<version>.tgz）
 ```
 
 ## 状态
 
-v0.1.0 只做「判定 + 感知 + 台账」的最小闭环；撤销通道（单条回滚、锚集隔离、判据失效、多源交叉）在 v0.2 落地，见仓库 issues。
+- 0.1.0：只做「判定 + 感知 + 台账」的最小闭环。
+- 0.2.0（v4.1）：撤销通道（单条回滚、锚集隔离、判据失效、多源交叉）、诊断/实验式修复、观察窗口、前瞻登记评估落盘。
+- 0.3.0（v4.2 + G7）：执行队列与自动生效、宿主指纹口径、自身自修（凭据/资源基线/事故→候选/系统定义常驻注入）、测试隔离护栏。版本规则见 `VERSIONING.md`。
 
 ## 许可
 
