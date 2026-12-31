@@ -12,7 +12,7 @@ import { readLedger, listOpen } from './corrections.mjs'
 import { severityOf } from './severity.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 import { recordIncident, closeIncident } from './incident.mjs'
-import { detectUserCredentials, tryRestoreCredentials, runCredentialsScript } from './user-credentials.mjs'
+import { detectUserCredentials, tryRestoreCredentials, runCredentialsScript, backupDue, noteBackupAt } from './user-credentials.mjs'
 
 const W = process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
 
@@ -108,12 +108,19 @@ export async function runCloseout(opts = {}) {
         issues.push('机检 [blocking/self] user-credentials-missing：' + uc.detail + (restored && restored.kind ? '（' + restored.kind + '）' : ''))
       }
     } else if (uc.status === 'ok' && opts.autoRepair !== false) {
-      // 正常时主动刷新加密备份：能自愈的前提是「有来源」，不能等丢了才想起备份
-      try {
-        const b = runCredentialsScript('Backup', { workspace })
-        userCreds.backup = b.kind
-        if (b.kind === 'BACKUP_OK') issues.push('机检 [advisory/self] user-credentials：已刷新加密备份')
-      } catch (e) { userCreds.backup = 'error: ' + String((e && e.message) || e).slice(0, 80) }
+      // 正常时主动刷新加密备份，但节流到 12 小时一次：每轮收尾都起 powershell 写 vault 没必要。
+      if (!backupDue()) {
+        userCreds.backup = 'skip-recent'
+      } else {
+        try {
+          const b = runCredentialsScript('Backup', { workspace })
+          userCreds.backup = b.kind
+          if (b.kind === 'BACKUP_OK') {
+            noteBackupAt()
+            issues.push('机检 [advisory/self] user-credentials：已刷新加密备份')
+          }
+        } catch (e) { userCreds.backup = 'error: ' + String((e && e.message) || e).slice(0, 80) }
+      }
     }
   } catch (e) {
     userCreds = { error: String((e && e.message) || e).slice(0, 120) }

@@ -16,7 +16,9 @@ function readState() {
 }
 
 function writeState(s) {
-  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(STATE_PATH, JSON.stringify(s, null, 2)) } catch {}
+  // 合并写：调用方常只带 ssh/oci/lastSeen，直接覆盖会把 lastBackupAt 抹掉，
+  // 导致备份节流每轮失效（2026-12-31 实测：detect 每轮重写状态 → 每轮都备份）。
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(STATE_PATH, JSON.stringify({ ...(readState() || {}), ...s }, null, 2)) } catch {}
 }
 
 /** 有私钥（id_* 且非 .pub）或 ssh config 才算 ssh 可用；仅 known_hosts 不算。 */
@@ -108,6 +110,17 @@ export function detectUserCredentials({ home = homedir(), workspace = null, now 
 /** 恢复后重置指纹，避免旧记录一直报缺失。 */
 export function markUserCredentialsRestored(home = homedir()) {
   writeState({ ssh: sshUsable(home), oci: ociUsable(home), firstSeenAt: new Date().toISOString(), lastSeen: { ssh: sshUsable(home), oci: ociUsable(home) } })
+}
+
+/** 备份节流：凭据没变时不必每轮收尾都起 powershell 写 vault（默认 12 小时一次）。 */
+export function backupDue({ hours = 12 } = {}) {
+  const s = readState()
+  return !s?.lastBackupAt || Date.now() - Date.parse(s.lastBackupAt) > hours * 3600000
+}
+
+export function noteBackupAt(at = new Date().toISOString()) {
+  const s = readState() || {}
+  writeState({ ...s, lastBackupAt: at })
 }
 
 /** 调 tools/credentials-backup.ps1 做加密备份/恢复；失败返回 { ok:false, reason }。 */
