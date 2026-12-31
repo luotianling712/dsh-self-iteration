@@ -180,7 +180,10 @@ export function statusText(force = false) {
     const inc = incidentText()
     if (inc) parts.push(`未闭环事故：${inc}`)
   } catch {}
-  const text = [parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText()]
+  // 系统定义常驻注入：定义只存在记忆正文时是「召回才生效」，日常对话会退回默认语义（系统=软件），
+  // 已导致 2026-12-31 三次把助手排除在系统外。改为此处每轮固定注入。
+  const SYSTEM_DEFINITION = '【系统定义】系统＝DSH 宿主与运行时＋自迭代插件＋助手自身（含本会话的你）＋外部约束；助手的行为属系统内部执行面，按问题修自身即系统自修，不算依赖人。自身问题必须自修（检测盲区、检查项缺失、代码/副本不一致、自身台账损坏），修复不得以用户提供内容为前提；只有需用户提供「实物」的外部问题才允许等。'
+  const text = [SYSTEM_DEFINITION, parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText()]
     .filter(Boolean).join('')
   cache = { at: now, text }
   return text

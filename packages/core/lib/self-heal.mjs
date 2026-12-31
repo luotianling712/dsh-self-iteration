@@ -3,8 +3,8 @@
 // 发现来自六域探针（runtime/config/memory/plugins/behavior/external）、数据健康检查、行为信号与指纹；
 // 修复只做白名单里的可逆动作（先备份、再应用、再验证，失败自动回滚）；每次动作写 actions.jsonl，
 // 失败/停用规则写 reflections.jsonl，沉淀候选写 rule-candidates.jsonl，并生成运行报告。
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { DATA_DIR } from './data-dir.mjs'
 import { REPO_ROOT, WORKSPACE, hostCoreFingerprint } from './domains/hub/hub-metrics.mjs'
@@ -18,6 +18,7 @@ import { collectProbes, readProbes } from './probes.mjs'
 import { checkInvariants, readInvariants } from './invariants.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 import { inspectProfile } from './profile-integrity.mjs'
+import { detectVanished } from './resource-baseline.mjs'
 
 const ACTIONS = join(DATA_DIR, 'actions.jsonl')
 const REFLECTIONS = join(DATA_DIR, 'reflections.jsonl')
@@ -80,7 +81,25 @@ export function discover(opts = {}) {
     const pi = inspectProfile()
     if (pi.patch && pi.missing.length) out.push({ id: 'profile-packages-missing', kind: 'config', severity: 'high', title: `cordis.patch.yml 声明了 ${pi.missing.length} 个插件，但 profile 的 node_modules 里没装`, evidence: pi.missing.map((m) => `${m.id}:${m.name}`).join(',').slice(0, 300), rootCause: 'profile 包缺失：启动时 import 失败，宿主会剪掉这些配置条目并回写（配置随之丢失）', autoFixable: false, needsConfirm: '从备份家目录补 node_modules，或在该 profile 目录执行 pnpm install' })
   } catch {}
-  // 数据根整体丢失：记忆=0 + 配置缺失 + 会话空（+ storages 缺）同时出现时收敛成一条根因候选。
+  
+    // 资源基线：从实际会话命令里学到的路径，现在消失了。
+  // 这是「没预设过的问题」也能被发现的入口：不猜具体文件，记录用过的路径再复查。
+  try {
+    const vanished = detectVanished({ minCount: 2 })
+    for (const x of vanished.slice(0, 3)) {
+      out.push({
+        id: 'resource-vanished:' + x.path,
+        kind: 'runtime',
+        severity: 'medium',
+        title: '用过的资源消失：' + x.path + '（记录 ' + x.count + ' 次）',
+        evidence: JSON.stringify(x),
+        rootCause: '资源基线里记录过该路径（来自实际会话命令），现在不存在',
+        autoFixable: false,
+      })
+    }
+  } catch {}
+
+// 数据根整体丢失：记忆=0 + 配置缺失 + 会话空（+ storages 缺）同时出现时收敛成一条根因候选。
   // 2026-12-30 的教训：只报 config-missing，把「家目录被清空」误诊成「配置没写」，且没有可执行的修复。
   const dr = detectDataRoot({ probes })
   if (dr.present || dr.partial) {
@@ -168,6 +187,16 @@ export function discover(opts = {}) {
   return out
 }
 
+/** 只有「规范源码仓库」才允许把源码同步进安装副本。
+ * 规范仓库 = WORKSPACE/projects/dsh-self-iteration（或 DSH_SELF_ITERATION_SOURCE_REPO 显式指定）。
+ * 2026-12-31 实测：在临时导出的 HEAD 副本里跑测试，自愈把临时副本当源码，sync-install-copy 把真实安装副本覆盖成旧版。
+ * 从安装副本自身运行时 REPO_ROOT 就是安装根（源=安装，拷贝是空操作），同样不需要执行。 */
+export function canSyncInstallCopy(srcRoot = REPO_ROOT) {
+  const canonical = process.env.DSH_SELF_ITERATION_SOURCE_REPO || join(WORKSPACE, 'projects', 'dsh-self-iteration')
+  try { return realpathSync(srcRoot).toLowerCase() === realpathSync(canonical).toLowerCase() }
+  catch { return resolve(srcRoot).toLowerCase() === resolve(canonical).toLowerCase() }
+}
+
 export const FIXERS = {
   'quarantine-signals': {
     files: ['signals.jsonl'],
@@ -221,6 +250,8 @@ export const FIXERS = {
       const home = process.env.DSH_HOME || join(homedir(), '.dsh')
       const srcRoot = REPO_ROOT
       const instRoot = process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(home, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration')
+      // 非规范源码仓库（临时导出副本等）一律不同步：否则会把真实安装副本覆盖成那份代码。
+      if (!canSyncInstallCopy(srcRoot)) return
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
       for (const f of collectProbes().plugins.required) {
         const src = join(srcRoot, f)

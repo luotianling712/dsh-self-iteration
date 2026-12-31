@@ -11,6 +11,11 @@ import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 const HANDOFF_GATE_SRC = 'capturedAt <= after.capturedAt; thresholdsVersion; sourceFingerprint'
 
 const RAW_CASES = [
+  // 凭据/资源消失：用过之后消失必须红；完整时必须绿。
+  { id: 'credential-resource-loss', name: '曾用过的凭据消失应红', probe: 'credential-resource-loss', expectPass: false,
+    ctx: { credentials: { hadUse: true, ssh: false, oci: true } } },
+  { id: 'credential-resource-loss', name: '凭据完整应绿', probe: 'credential-resource-loss', expectPass: true,
+    ctx: { credentials: { hadUse: true, ssh: true, oci: true } } },
   // 1. 零余量：等于上限必须红；有余量必须绿；绝对上限缺读数即盲区，必须红。
   { id: 'zero-margin', name: '等于上限应红', probe: 'zero-margin', expectPass: false,
     ctx: { measure: { indexBytes: LIMITS.indexBytes, injectedCount: 90, warnings: 2, highSimilar: 3, promptChars: 4000, unknown: 0 } } },

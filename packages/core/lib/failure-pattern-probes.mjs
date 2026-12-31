@@ -397,6 +397,30 @@ function probeImplicitExemption(ctx = {}) {
 }
 
 // ---------- 清单 ----------
+// 凭据/资源消失：曾被使用过的凭据（~/.ssh、~/.oci）与本地资源消失后必须被巡检发现。
+// 来自 2026-12-31 事故：凭据随用户目录被误删，当时没有任何检查覆盖，只能等人报障。
+
+function probeCredentialResourceLoss(ctx = {}) {
+  // 纯函数约定：只依据传入 ctx 判定，**不读实时环境**。
+  // 原因（2026-12-31 实测）：anchorAudit 会用锚样本 ctx 跑全部判据，若这里读真实环境
+  // （当时凭据确实缺失），会把锚集所有「应绿」样本误判成红，导致 anchorAudit blocking。
+  // 实时发现职责由 closeout 的 user-credentials-missing 与 resource-vanished 候选承担。
+  if (ctx.credentials) {
+    const c = ctx.credentials
+    const missing = []
+    if (c.hadUse && !c.ssh) missing.push('~/.ssh')
+    if (c.hadUse && !c.oci) missing.push('~/.oci')
+    if (missing.length) return { pass: false, detail: '曾用过的凭据消失：' + missing.join('、'), evidence: JSON.stringify({ missing }) }
+    return { pass: true, detail: '凭据完整或从未使用过' }
+  }
+  if (Array.isArray(ctx.vanished)) {
+    const self = ctx.vanished.filter((v) => v && v.cls === 'self')
+    if (self.length) return { pass: false, detail: '用过的资源消失：' + self.map((v) => v.path).join('、').slice(0, 150) }
+    return { pass: true, detail: '基线资源完整' }
+  }
+  // 无样本：视为不适用（判据体系要求纯函数，环境扫描由调用方显式提供 ctx）
+  return { pass: true, detail: '未提供凭据/资源样本，跳过（实时发现走 closeout 检查）' }
+}
 export const PATTERNS = [
   { id: 'zero-margin', name: '零余量', invariant: '任何上限资源必须留 ≥15% 缓冲；上限≤2 的资源必须完全未用', run: probeZeroMargin },
   { id: 'reuse-accumulation', name: '复用累积', invariant: '任何被反复使用的容器都要算累计量 vs 阈值，不能只看配置符合设计', run: probeReuseAccumulation },
@@ -405,6 +429,7 @@ export const PATTERNS = [
   { id: 'temporal-inversion', name: '时序倒置', invariant: '任何 before/after 对比都要校验时序、阈值版本与来源指纹', run: probeTemporalInversion },
   { id: 'unbounded-append', name: '无轮转增长', invariant: '任何 append 型文件都必须登记保留窗口与归档工具', run: probeUnboundedAppend },
   { id: 'implicit-exemption', name: '无豁免假设', invariant: '例外必须显式声明并记账，不得硬编码放行名单', run: probeImplicitExemption },
+  { id: 'credential-resource-loss', name: '凭据/资源消失', invariant: '任何曾被使用过的凭据与本地资源，其后消失都必须被巡检发现并尝试自愈', run: probeCredentialResourceLoss },
 ]
 
 export function runProbes(only, ctx) {

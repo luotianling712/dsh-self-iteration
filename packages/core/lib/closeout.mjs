@@ -5,15 +5,21 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { CORRECTIONS_LEDGER, DATA_DIR } from './data-dir.mjs'
-import { CORE_LIB, WORKSPACE } from './domains/hub/hub-metrics.mjs'
+import { CORE_LIB, REPO_ROOT, WORKSPACE } from './domains/hub/hub-metrics.mjs'
 import { readLedger, listOpen } from './corrections.mjs'
 import { severityOf } from './severity.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 import { recordIncident, closeIncident } from './incident.mjs'
+import { detectUserCredentials, tryRestoreCredentials, runCredentialsScript } from './user-credentials.mjs'
 
 const W = process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
+
+/** 收尾是否处在生产作用域：默认数据目录（未被测试重定向）且 workspace 就是规范工作区。 */
+export function isProductionScope(workspace) {
+  return !process.env.DSH_SELF_ITERATION_DATA_DIR && resolve(workspace) === resolve(WORKSPACE)
+}
 
 function run(file, args = [], cwd = W) {
   const p = existsSync(join(CORE_LIB, file)) ? join(CORE_LIB, file) : join(W, 'tools', file)
@@ -77,6 +83,77 @@ export async function runCloseout(opts = {}) {
     dataRoot = { error: String((e && e.message) || e).slice(0, 120) }
   }
 
+  // 用户凭据（~/.ssh、~/.oci）：data-root 盲区（2026-12-31 凭据随用户目录被误删，当时无人报出）。
+  // 判据优先「工作区里有使用痕迹」，因为指纹文件会随 ~/.dsh 一起被清空。
+  let userCreds = null
+  try {
+    const uc = detectUserCredentials({ workspace })
+    userCreds = { status: uc.status, missing: uc.missing, evidence: uc.evidence }
+    if (uc.status === 'missing') {
+      // 有 DPAPI 加密备份就先自愈，避免「只报不修」
+      let restored = null
+      try { restored = tryRestoreCredentials({ workspace }) } catch (e) { restored = { ok: false, reason: String(e && e.message) } }
+      if (restored && restored.restored) {
+        userCreds = { status: 'restored', missing: [], evidence: uc.evidence, ssh: restored.ssh, oci: restored.oci }
+        issues.push('机检 [advisory/self] user-credentials-missing：已从 DPAPI 加密备份自动恢复（ssh=' + restored.ssh + ' oci=' + restored.oci + '）')
+        closeIncident('user-credentials-missing', '已从加密备份恢复')
+      } else {
+        recordIncident({
+          id: 'user-credentials-missing',
+          title: `用户凭据消失：${uc.missing.join(' 与 ')}`,
+          rootCause: uc.detail,
+          evidence: JSON.stringify({ missing: uc.missing, evidence: uc.evidence, restore: restored && restored.kind }),
+          fix: '有凭据备份则还原；否则用 OCI 控制台 Console Connection 注入新公钥后重建',
+        })
+        issues.push('机检 [blocking/self] user-credentials-missing：' + uc.detail + (restored && restored.kind ? '（' + restored.kind + '）' : ''))
+      }
+    } else if (uc.status === 'ok' && opts.autoRepair !== false) {
+      // 正常时主动刷新加密备份：能自愈的前提是「有来源」，不能等丢了才想起备份
+      try {
+        const b = runCredentialsScript('Backup', { workspace })
+        userCreds.backup = b.kind
+        if (b.kind === 'BACKUP_OK') issues.push('机检 [advisory/self] user-credentials：已刷新加密备份')
+      } catch (e) { userCreds.backup = 'error: ' + String((e && e.message) || e).slice(0, 80) }
+    }
+  } catch (e) {
+    userCreds = { error: String((e && e.message) || e).slice(0, 120) }
+  }
+
+  // 资源基线：把最近会话里「实际用过的路径」并进基线，发现层下次可复查消失的资源
+  let resourceBaseline = null
+  try {
+    const { scanRecentSessions } = await import('./resource-baseline.mjs')
+    resourceBaseline = scanRecentSessions({ limit: 2 })
+  } catch (e) {
+    resourceBaseline = { error: String((e && e.message) || e).slice(0, 100) }
+  }
+  // 系统定义常驻注入的自检：定义被从宿主注入里删掉时自己报出来（2026-12-31 三次误判的防回归）
+  let systemDefinition = null
+  try {
+    const hostEntry = join(REPO_ROOT, 'packages', 'host', 'index.js')
+    const src = existsSync(hostEntry) ? readFileSync(hostEntry, 'utf8') : ''
+    const ok = src.includes('【系统定义】') && src.includes('助手自身')
+    systemDefinition = { ok, file: hostEntry }
+    if (!ok) issues.push('机检 [blocking/self] system-definition-missing：宿主注入里缺少【系统定义】段')
+  } catch (e) {
+    systemDefinition = { error: String((e && e.message) || e).slice(0, 100) }
+  }
+  // 事故 → 类别候选：把已出现的真实问题自动转成「待补检测项+自愈动作」候选（幂等）。
+  // 队列在工作区 logs/ 下（不在 DATA_DIR 内）：只有「规范工作区 + 默认生产数据目录」的收尾才写它，
+  // 测试/临时导出副本（DATA_DIR 被重定向或 workspace 非规范）不得把伪事故写进真实候选队列（2026-12-31 实测）。
+  let incidentCandidates = null
+  try {
+    if (isProductionScope(workspace)) {
+      const { proposeFromIncidents, enqueuePendingCandidates } = await import('./incident-to-candidate.mjs')
+      const queueFile = join(workspace, 'logs', 'class-candidates.jsonl')
+      incidentCandidates = proposeFromIncidents({ queueFile })
+      try { incidentCandidates.enqueued = enqueuePendingCandidates({ queueFile }).queued } catch {}
+    } else {
+      incidentCandidates = { skipped: 'non-production-scope', workspace }
+    }
+  } catch (e) {
+    incidentCandidates = { error: String((e && e.message) || e).slice(0, 100) }
+  }
   const ledger = opts.ledger || CORRECTIONS_LEDGER
   const open = listOpen(readLedger(ledger))
   for (const r of open) issues.push('未闭环纠正 seq=' + r.seq + '：' + (r.snippet ?? r.cue ?? ''))
@@ -117,6 +194,10 @@ export async function runCloseout(opts = {}) {
     recallStrong,
     repairs,
     dataRoot,
+    userCreds,
+    resourceBaseline,
+    incidentCandidates,
+    systemDefinition,
     issues,
   }
 }

@@ -12,7 +12,9 @@ test('Electron 宿主的子进程必须显式以 node 模式运行（不靠继�
   assert.equal(CHILD_ENV.ELECTRON_RUN_AS_NODE, '1')
 })
 
-async function waitFor(file, ms = 15000) {
+// 收尾子进程要在真实工作区上跑全套机检（含扫会话、凭据备份），实测单跑约14.6秒；
+// 全量测试并行时更慢，15秒上限只剩约0.4秒余量会偶发超时（2026-12-31 5次里3次红）。放宽到45秒只等结果、不降判据。
+async function waitFor(file, ms = 45000) {
   const until = Date.now() + ms
   while (Date.now() < until) {
     if (existsSync(file)) {
