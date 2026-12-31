@@ -118,7 +118,7 @@ CI 失败属**邻近层**：由 `ci-watch.mjs` 记录（`ci-status.json`），�
 |---|---|---|
 | I3 硬编码 | `resource-baseline.mjs` 的 `seedRoots()` 去掉写死的 home/workspace 路径，改用 `DSH_HOME`（连同 junction 真实路径）与推算的 `WORKSPACE` | `check-repo-invariants` I3 转绿 |
 | 候选队列被测试污染 | `closeout` 只在 `isProductionScope(workspace)`（规范工作区且 `DSH_SELF_ITERATION_DATA_DIR` 未重定向）时写 `logs/class-candidates.jsonl`；`proposeFromIncidents` / `enqueuePendingCandidates` 只写传入队列与 `DATA_DIR` | 全量测试前后生产队列字节数不变（3310→3310） |
-| 自愈误覆盖安装副本 | `self-heal.sync-install-copy` 增加 `canSyncInstallCopy()`：只接受规范源码仓库（`WORKSPACE/projects/dsh-self-iteration` 或 `DSH_SELF_ITERATION_SOURCE_REPO`）；临时导出副本/测试一律拒绝 | 在临时 HEAD 导出里跑 host 测试，自愈台账记录 `install-drift … 不同 73` 并 `sync-install-copy`。修补后 `canSyncInstallCopy(临时副本)=false` |
+| 自愈误覆盖安装副本 | `self-heal.sync-install-copy` 增加 `canSyncInstallCopy()`：只接受规范源码仓库（`WORKSPACE/projects/dsh-self-iteration` 或 `DSH_SELF_ITERATION_SOURCE_REPO`；CI 无工作区布局时只认带 `.git` 且包名为 `dsh-self-iteration` 的仓库工作树）；临时导出副本/测试一律拒绝 | 在临时 HEAD 导出里跑 host 测试，自愈台账记录 `install-drift … 不同 73` 并 `sync-install-copy`。修补后 `canSyncInstallCopy(临时副本)=false` |
 | 测试余量 | `host.test.mjs` 的 `waitFor` 上限 15s → 45s；判据未放宽 | 收尾单跑 14.4–15.0s，全量并行时 15s 仅余约 0.4s（5 次里 3 次超时） |
 | 清理 | 备份后删除生产候选队列里的测试伪候选 `class-20261231-004`（来自临时目录 `si-data-root-*` 的 `data-root-lost` 事故） | 队列恢复 3 条（1 rejected / 2 adopted） |
 

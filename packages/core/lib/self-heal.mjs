@@ -190,11 +190,20 @@ export function discover(opts = {}) {
 /** 只有「规范源码仓库」才允许把源码同步进安装副本。
  * 规范仓库 = WORKSPACE/projects/dsh-self-iteration（或 DSH_SELF_ITERATION_SOURCE_REPO 显式指定）。
  * 2026-12-31 实测：在临时导出的 HEAD 副本里跑测试，自愈把临时副本当源码，sync-install-copy 把真实安装副本覆盖成旧版。
- * 从安装副本自身运行时 REPO_ROOT 就是安装根（源=安装，拷贝是空操作），同样不需要执行。 */
+ * 从安装副本自身运行时 REPO_ROOT 就是安装根（源=安装，拷贝是空操作），同样不需要执行。
+ * CI 等没有工作区布局（WORKSPACE/projects/dsh-self-iteration 不存在）的环境：只认「带 .git 且包名是 dsh-self-iteration」的
+ * 仓库工作树——git archive 导出的临时副本没有 .git，照样被拒绝。 */
 export function canSyncInstallCopy(srcRoot = REPO_ROOT) {
-  const canonical = process.env.DSH_SELF_ITERATION_SOURCE_REPO || join(WORKSPACE, 'projects', 'dsh-self-iteration')
-  try { return realpathSync(srcRoot).toLowerCase() === realpathSync(canonical).toLowerCase() }
-  catch { return resolve(srcRoot).toLowerCase() === resolve(canonical).toLowerCase() }
+  const same = (a, b) => {
+    try { return realpathSync(a).toLowerCase() === realpathSync(b).toLowerCase() }
+    catch { return resolve(a).toLowerCase() === resolve(b).toLowerCase() }
+  }
+  if (process.env.DSH_SELF_ITERATION_SOURCE_REPO) return same(srcRoot, process.env.DSH_SELF_ITERATION_SOURCE_REPO)
+  const workspaceRepo = join(WORKSPACE, 'projects', 'dsh-self-iteration')
+  if (existsSync(join(workspaceRepo, 'package.json'))) return same(srcRoot, workspaceRepo)
+  try {
+    return existsSync(join(srcRoot, '.git')) && JSON.parse(readFileSync(join(srcRoot, 'package.json'), 'utf8')).name === 'dsh-self-iteration'
+  } catch { return false }
 }
 
 export const FIXERS = {
