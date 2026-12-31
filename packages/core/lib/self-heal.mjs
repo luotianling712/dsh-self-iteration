@@ -131,6 +131,28 @@ export function discover(opts = {}) {
   if (probes?.memory && probes.memory.memoryDirExists === false && !dr.present) out.push({ id: 'memory-missing', kind: 'memory', severity: 'medium', title: '记忆目录缺失', evidence: 'memory 目录不存在', rootCause: 'DSH 记忆目录未初始化', autoFixable: false, needsConfirm: '检查记忆中枢/DSH_HOME' })
   if (probes?.runtime && probes.runtime.closeoutFresh === false && probes.runtime.closeoutAt) out.push({ id: 'closeout-stale', kind: 'runtime', severity: 'low', title: `收尾记录超过15分钟未更新（${probes.runtime.closeoutAt}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主可能未运行/未触发收尾', autoFixable: false, needsConfirm: '检查宿主是否在运行' })
 
+  // v4.3 范围扩展（2026-12-31 用户明确）：DSH 其他功能（记忆中枢等）的告警必须进候选，
+  // 不能因为「归属其他功能」只当 advisory 旁注——无损项可由 agent 按队列自动修，合并/删除/门限改仍待确认。
+  try {
+    const tail = String((opts.closeout ?? readCloseout())?.tail ?? '')
+    const hubLines = tail.split('；')
+      .filter((l) => l.includes('memory-hub') && /零余量|>|lint|baselineSelfCheck/.test(l))
+      .slice(0, 3)
+    for (const l of hubLines) {
+      const key = l.replace(/[^\w\u4e00-\u9fa5]/g, '').slice(0, 36)
+      out.push({
+        id: 'hub:' + key,
+        kind: 'hub',
+        severity: 'medium',
+        title: l.slice(0, 200),
+        evidence: 'closeout.jsonl 最新记录 tail',
+        rootCause: '记忆中枢容量/质量门超限（零余量），属 DSH 其他功能',
+        autoFixable: false,
+        needsConfirm: '无损项（lint/description/元数据/索引登记）可由 agent 直接修；合并/删除/门限改需用户确认',
+      })
+    }
+  } catch {}
+
   // signals-state.json 里的非会话键（历史 unknown 残留）
   try {
     const sp = join(DATA_DIR, 'signals-state.json')
