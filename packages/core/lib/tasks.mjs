@@ -55,7 +55,15 @@ function hintOf(c) {
 export function enqueue({ id, kind = 'runtime', severity = 'medium', title = '', evidence = '', action = null, hint = null, checks = [], file = null } = {}) {
   const tid = String(id)
   const now = Date.now()
-  if (latestTasks().some((t) => t.id === tid && OPEN.has(t.status))) return { skipped: 'duplicate', id: tid }
+  const latest = latestTasks().find((t) => t.id === tid)
+  if (latest && OPEN.has(latest.status)) return { skipped: 'duplicate', id: tid }
+  // 已裁决「不追」：同 id 且告警形状（标题去数字后的签名）未变，不再回灌进队列。
+  // 根因（2026-12-31）：done 不算 OPEN，巡检每 60 分钟重新入队同样的 hub advisory，
+  // 上一轮刚写回「不追」下一轮又出现。只有读数变化不算新形状；出现新越线才重新入队。
+  if (latest && latest.status === 'done' && latest.adjudicated === true
+    && (latest.adjudicatedSignature ?? taskSignature(latest.title)) === taskSignature(title)) {
+    return { skipped: 'adjudicated', id: tid }
+  }
   if (recentFailures(tid, now) >= STOPLINE_COUNT) return { skipped: 'stopline', id: tid }
   const row = {
     id: tid, at: now, kind, severity, title: String(title).slice(0, 300), evidence: String(evidence).slice(0, 500),
@@ -72,9 +80,14 @@ export function enqueueCandidates(candidates = []) {
     if (c.autoFixable || !c.needsConfirm && !['high', 'medium'].includes(c.severity) && c.kind !== 'invariant' && c.kind !== 'delivery') continue
     if (c.severity === 'low' || c.severity === 'advisory') continue
     const r = enqueue({ id: c.id, kind: c.kind, severity: c.severity, title: c.title, evidence: c.evidence, action: actionOf(c), hint: hintOf(c), checks: c.checks ?? [] })
-    if (r.id) queued.push(r.id)
+    if (r.id && !r.skipped) queued.push(r.id)
   }
   return queued
+}
+
+/** 告警形状签名：去掉实测数字（读数每次巡检都可能变），同一失败形状签名稳定。 */
+export function taskSignature(title = '') {
+  return String(title).replace(/\d+/g, '#')
 }
 
 /** 队列里的待重载任务（apply-marker 与磁盘不一致时由巡检写入）。 */
@@ -93,11 +106,22 @@ export function markRunning(id, detail = '') {
   return { ok: true, task: t }
 }
 
-export function markDone(id, { verified = true, detail = '' } = {}) {
+export function markDone(id, { verified = true, detail = '', adjudicated = false } = {}) {
   const t = latestTasks().find((x) => x.id === id)
   if (!t) return { ok: false, error: 'unknown-task' }
-  append({ ...t, at: Date.now(), status: verified ? 'done' : 'failed', detail: String(detail).slice(0, 500) })
+  const row = { ...t, at: Date.now(), status: verified ? 'done' : 'failed', detail: String(detail).slice(0, 500) }
+  if (adjudicated && verified) {
+    row.adjudicated = true
+    row.adjudicatedAt = row.at
+    row.adjudicatedSignature = taskSignature(t.title)
+  }
+  append(row)
   return { ok: true }
+}
+
+/** 裁决「不追」：done + 持久标记；同 id 同形状不再回灌，出现新形状才重新入队。 */
+export function adjudicate(id, { detail = '' } = {}) {
+  return markDone(id, { verified: true, detail, adjudicated: true })
 }
 
 export function markFailed(id, { error = '' } = {}) {
@@ -109,7 +133,7 @@ export function tasksText({ limit = 6 } = {}) {
   const open = pendingTasks({ limit })
   if (!open.length) return ''
   const items = open.map((t) => `- ${t.id}｜${t.action}｜${t.title}`).join('\n')
-  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先逐条执行再继续本任务。\n${items}\n执行约定：用 tasks.mjs running <id> 领取；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；全程只报结果，不逐步汇报。`
+  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先逐条执行再继续本任务。\n${items}\n执行约定：用 tasks.mjs running <id> 领取；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；裁决不追写 adjudicate <id>（同形状不再回灌）；全程只报结果，不逐步汇报。`
 }
 
 /** 清理：done/failed 超过 7 天、且保留最近 200 条。 */
@@ -128,7 +152,8 @@ if (process.argv[1]?.endsWith('tasks.mjs')) {
   else if (cmd === 'text') console.log(tasksText())
   else if (cmd === 'running') console.log(JSON.stringify(markRunning(arg)))
   else if (cmd === 'done') console.log(JSON.stringify(markDone(arg, { verified: true, detail: process.argv[4] ?? '' })))
+  else if (cmd === 'adjudicate') console.log(JSON.stringify(adjudicate(arg, { detail: process.argv[4] ?? '' })))
   else if (cmd === 'failed') console.log(JSON.stringify(markFailed(arg, { error: process.argv[4] ?? '' })))
   else if (cmd === 'prune') console.log(JSON.stringify(pruneTasks()))
-  else console.log('usage: tasks.mjs list|text|running|done|failed|prune <id> [detail]')
+  else console.log('usage: tasks.mjs list|text|running|done|adjudicate|failed|prune <id> [detail]')
 }

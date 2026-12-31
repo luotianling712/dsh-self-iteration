@@ -1,9 +1,8 @@
 // 增长预算扫描：把每个有上限的资源算成「余量 + 按历史速率预计撞线天数」，
 // 用来发现「当刻达标、将来必撞线」的零余量或无轮转问题（S-019 第 3 级时序演化）。
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { LIMITS } from './hub-baseline-check.mjs'
-import { liveInjection } from './hub-metrics.mjs'
+import { liveInjection, runLint } from './hub-metrics.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { WORKSPACE } from './hub-metrics.mjs'
@@ -42,11 +41,11 @@ row('注入字节', live.bytes, LIMITS.indexBytes, byteRate, '实时索引；硬
 row('注入条目', live.injectedCount, LIMITS.injectedCount, itemRate, '实时索引；硬门 ≤' + LIMITS.injectedCount + ' 条', spanDays)
 
 // ---- lint 类（含零余量判定）----
-const lint = execFileSync(process.execPath, [join(WORKSPACE, 'tools', 'memory-lint.mjs')], { encoding: 'utf8' })
-const warnings = +(/警告 (\d+)/.exec(lint)?.[1] ?? -1)
-const simStart = lint.indexOf('-- 高相似对')
-const highSimilar = simStart < 0 ? 0 : lint.slice(simStart).split(/\r?\n/).filter((l) => /containment \d/.test(l)).length
-const indexBytes = +/索引 (\d+) B/.exec(lint)?.[1] ?? -1
+// 单源：走 hub-metrics.runLint()（读 --json 的 duplicatePairTotal），不再解析文本展示条数。
+const lint = runLint()
+const warnings = lint.lintWarnings ?? -1
+const highSimilar = lint.highSimilar ?? -1
+const indexBytes = lint.indexBytes ?? -1
 row('lint warning', warnings, LIMITS.warnings, 0, warnings >= LIMITS.warnings ? '零余量' : '余量 ' + (LIMITS.warnings - warnings))
 row('高相似对', highSimilar, LIMITS.highSimilar, 0, highSimilar >= LIMITS.highSimilar ? '零余量：新增 1 对即撞线' : '余量 ' + (LIMITS.highSimilar - highSimilar))
 row('索引字节', indexBytes, LIMITS.indexBytes, 0, '与注入字节同源，见上')

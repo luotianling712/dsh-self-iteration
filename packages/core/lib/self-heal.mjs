@@ -132,7 +132,8 @@ export function discover(opts = {}) {
   if (probes?.runtime && probes.runtime.closeoutFresh === false && probes.runtime.closeoutAt) out.push({ id: 'closeout-stale', kind: 'runtime', severity: 'low', title: `收尾记录超过15分钟未更新（${probes.runtime.closeoutAt}）`, evidence: 'closeout.jsonl 最新记录', rootCause: '宿主可能未运行/未触发收尾', autoFixable: false, needsConfirm: '检查宿主是否在运行' })
 
   // v4.3 范围扩展（2026-12-31 用户明确）：DSH 其他功能（记忆中枢等）的告警必须进候选，
-  // 不能因为「归属其他功能」只当 advisory 旁注——无损项可由 agent 按队列自动修，合并/删除/门限改仍待确认。
+  // 不能因为「归属其他功能」只当 advisory 旁注——无损项由 agent 按队列自动修；
+  // 合并/删除/软静音/记忆中枢产品门限调整由助手全权（快照+留痕+可回滚），不再等用户确认（见目标定义三·一）。
   try {
     const tail = String((opts.closeout ?? readCloseout())?.tail ?? '')
     const hubLines = tail.split('；')

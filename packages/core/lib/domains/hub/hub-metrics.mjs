@@ -158,22 +158,40 @@ export function readJsonl(path) {
 
 export function runLint() {
   let out = ''
-  try { out = execFileSync(process.execPath, [LINT], { cwd: WORKSPACE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch (err) { out = (err.stdout ?? '') + (err.stderr ?? '') }
-  const idx = /索引 (\d+) B/.exec(out)
-  const errs = /错误 (\d+)(?: 项|:)/.exec(out)
-  const warns = /警告 (\d+)/.exec(out)
-  const mem = /记忆 (\d+)（user (\d+) \/ project (\d+)）/.exec(out)
-  const simStart = out.indexOf('-- 高相似对')
-  const simCount = simStart < 0 ? 0 : out.slice(simStart).split(/\r?\n/).filter((l) => /containment \d/.test(l)).length
+  let errOut = ''
+  try {
+    out = execFileSync(process.execPath, [LINT, '--json'], { cwd: WORKSPACE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 })
+  } catch (err) { out = err.stdout ?? ''; errOut = err.stderr ?? '' }
+  // 2026-12-31 修复：改读 --json 的完整 duplicatePairTotal。文本输出只渲染前 12 条高相似对，
+  // 之前解析文本得到 highSimilar 恒 ≤12（门限 15 永远测不到），与 proactive-self-check 的 JSON 口径不一致。
+  if (out.includes('{')) {
+    try {
+      const j = JSON.parse(out.slice(out.indexOf('{')))
+      return {
+        indexBytes: j.indexBytesTotal ?? null,
+        indexChars: j.indexCharsTotal ?? null,
+        lintErrors: j.errors?.length ?? null,
+        lintWarnings: j.warnings?.length ?? null,
+        activeMemories: j.counts?.memories ?? null,
+        highSimilar: j.duplicatePairTotal ?? j.duplicatePairs?.length ?? 0,
+        rawTail: '',
+      }
+    } catch {}
+  }
+  // JSON 不可解析时才回退文本解析；此时高相似对只可能是展示条数，置 null 不用它判门限。
+  const text = out + errOut
+  const idx = /索引 (\d+) B/.exec(text)
+  const errs = /错误 (\d+)(?: 项|:)/.exec(text)
+  const warns = /警告 (\d+)/.exec(text)
+  const mem = /记忆 (\d+)（user (\d+) \/ project (\d+)）/.exec(text)
   return {
     indexBytes: idx ? +idx[1] : null,
-    indexChars: /（上限 \d+ B、(\d+) 字）/.exec(out)?.[1] ?? null,
+    indexChars: /（上限 \d+ B、(\d+) 字）/.exec(text)?.[1] ?? null,
     lintErrors: errs ? +errs[1] : null,
     lintWarnings: warns ? +warns[1] : null,
     activeMemories: mem ? +mem[1] : null,
-    highSimilar: simCount,
-    rawTail: out.split(/\r?\n/).slice(0, 8).join('\n'),
+    highSimilar: null,
+    rawTail: text.split(/\r?\n/).slice(0, 8).join('\n'),
   }
 }
 // 实时注入读数：与宿主 auto-memory 的 renderMemoryIndexDetail 同口径

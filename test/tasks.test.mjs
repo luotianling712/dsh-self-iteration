@@ -56,3 +56,25 @@ test('P0：prune 清掉 7 天前的 done 记录', () => {
   const r = T.pruneTasks()
   assert.equal(r.after, 0)
 })
+
+test('回灌抑制：已裁决不追后，同形状告警（仅读数变化）不再入队', () => {
+  assert.ok(T.enqueue({ id: 'adj-1', kind: 'hub', severity: 'medium', title: 'noZeroMargin：highSimilar=150/15' }).id)
+  assert.equal(T.adjudicate('adj-1', { detail: '不追' }).ok, true)
+  assert.equal(T.enqueue({ id: 'adj-1', kind: 'hub', severity: 'medium', title: 'noZeroMargin：highSimilar=151/15' }).skipped, 'adjudicated')
+  assert.equal(T.pendingTasks({ limit: 100 }).some((t) => t.id === 'adj-1'), false)
+})
+
+test('回灌抑制：出现新形状（新越线）时重新入队', () => {
+  assert.ok(T.enqueue({ id: 'adj-2', kind: 'hub', severity: 'medium', title: 'noZeroMargin：highSimilar=150/15' }).id)
+  T.adjudicate('adj-2', { detail: '不追' })
+  const r = T.enqueue({ id: 'adj-2', kind: 'hub', severity: 'medium', title: 'noZeroMargin：indexBytes=16384/16384' })
+  assert.ok(r.id && !r.skipped)
+  assert.ok(T.pendingTasks({ limit: 100 }).some((t) => t.id === 'adj-2'))
+})
+
+test('回灌抑制：普通 done 不算裁决，同 id 仍可再次入队', () => {
+  T.enqueue({ id: 'redo-1', kind: 'runtime', severity: 'high', title: 'x=1' })
+  T.markDone('redo-1', { detail: 'fixed' })
+  const r = T.enqueue({ id: 'redo-1', kind: 'runtime', severity: 'high', title: 'x=1' })
+  assert.ok(r.id && !r.skipped)
+})

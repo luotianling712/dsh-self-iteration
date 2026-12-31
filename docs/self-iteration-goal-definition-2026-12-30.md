@@ -165,7 +165,7 @@ node packages/core/lib/external.mjs
 
 ### P0 影响正确性
 
-1. **权限边界清单**：可自动改 = `DATA_DIR` 各 jsonl 与 `backups/`、插件自身代码（影子+检查+回滚+热重载）、白名单数据修复。需确认 = 删除或合并用户记忆与笔记、改 `AGENTS.md`、改 base system prompt。永不自动改 = 判据门限单源（`severity.mjs` 分级、`benchmark.mjs` 的 HIDDEN 常量、`criteria-dsl.mjs` 门限）。（已定，2026-12-31）
+1. **权限边界清单**：可自动改 = `DATA_DIR` 各 jsonl 与 `backups/`、插件自身代码（影子+检查+回滚+热重载）、白名单数据修复；合并/删除/软静音记忆、记忆中枢产品门限调整由助手全权（快照+留痕+可回滚）。需确认 = 发布门、交接单 `auth: required` 项、用户明确声明的个人原文件（含用户手维的 `AGENTS.md` 与 base system prompt）。永不自动改 = 判据门限单源（`severity.mjs` 分级、`benchmark.mjs` 的 HIDDEN 常量、`criteria-dsl.mjs` 门限）。（已定，2026-12-31；与本文第一节、三·一一致）
 2. **撤销通道**：修复撤销 = `snapshots.restore(id)`；候选撤销 = 从 `repair-blacklist.json` 移除并留痕；规则撤销 = 改 `rule-candidates.jsonl` 的 `status`。（已定，2026-12-31）
 3. **失败重试与黑名单解除**：失败回滚后不自动重试；黑名单解除条件 = 用户纠正或诊断出新根因（先写 `reflections.jsonl`）；停机线 = 同 id 24 小时内最多 3 次。（已定，2026-12-31）
 4. **成本预算**：巡检 60 分钟、CI 60 分钟、外部事实 6 小时、评估与观察按 5 轮节流。**结论（2026-12-31）：不引入额外模型调用，预算为 0**；未来若引入模型参与假设生成，需用户给定每日上限。
