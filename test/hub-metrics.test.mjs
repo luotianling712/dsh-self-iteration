@@ -12,9 +12,13 @@ process.env.DSH_SELF_ITERATION_WORKSPACE = resolve(ROOT, '..', '..')
 const { runLint, WORKSPACE } = await import('../packages/core/lib/domains/hub/hub-metrics.mjs')
 
 test('runLint 与 memory-lint --json 全量口径一致（highSimilar 用 duplicatePairTotal）', () => {
-  const out = execFileSync(process.execPath, [join(ROOT, 'packages/core/lib/domains/hub/memory-lint.mjs'), '--json'], {
-    cwd: WORKSPACE, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, DSH_SELF_ITERATION_WORKSPACE: process.env.DSH_SELF_ITERATION_WORKSPACE },
-  })
+  // CI 空 home 下 lint 可能报 error 并以 exitCode=1 退出，stdout 仍是完整 JSON。
+  let out = ''
+  try {
+    out = execFileSync(process.execPath, [join(ROOT, 'packages/core/lib/domains/hub/memory-lint.mjs'), '--json'], {
+      cwd: WORKSPACE, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (err) { out = err.stdout ?? '' }
   const j = JSON.parse(out.slice(out.indexOf('{')))
   const l = runLint()
   assert.equal(l.highSimilar, j.duplicatePairTotal, 'highSimilar 必须是完整对数，不是文本展示的前 12 条')
