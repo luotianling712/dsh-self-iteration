@@ -1,6 +1,6 @@
 {
   "name": "dsh-self-iteration",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Self-iteration runtime for DeepSeek Harness (v4.2 + G7): six-domain probes, scheduled inspection, execution queue, competing-hypothesis diagnosis with executable repro, twin-run experiments, snapshot rollback and crash recovery, observation windows, forward-registered evaluation, hot-reload via plugin_manager, read-only external-fact monitoring, and self-repair (credential/resource-loss detection, incident-to-candidate, always-on system definition).",
   "keywords": ["dsh", "dsh-plugin", "self-iteration", "self-healing", "observability"],
   "type": "module",
