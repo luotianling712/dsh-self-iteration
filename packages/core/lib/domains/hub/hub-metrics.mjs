@@ -299,3 +299,22 @@ export function collectLogs() {
 export function sha256(file) {
   return createHash('sha256').update(readFileSync(file, 'utf8')).digest('hex')
 }
+
+/** 记忆中枢源码文件定位（供静态检查读对方实现用）：源码工作区优先，其次安装副本。 */
+export function findHubSource(rel) {
+  const candidates = [join(WORKSPACE, 'projects', 'dsh-memory-hub', rel)]
+  try {
+    const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+    const profRoot = join(dshHome, 'profiles')
+    if (existsSync(profRoot)) {
+      for (const d of readdirSync(profRoot, { withFileTypes: true })) {
+        if (!d.isDirectory()) continue
+        candidates.push(join(profRoot, d.name, 'node_modules', 'dsh-memory-hub-local', rel))
+      }
+    }
+  } catch {}
+  for (const p of candidates) if (existsSync(p)) return p
+  return null
+}
+
+export const HUB_BASELINE_SRC = findHubSource(join('packages', 'core', 'lib', 'hub-baseline.js'))

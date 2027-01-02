@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // 失败模式分类学可执行清单（S-022）：七类失败模式，每类一个通用探测器。
 // 探测器回答的是「这类失败在当前状态下是否已发生 / 是否在逼近」，而不是复述某个历史实例（S-016 那句）。
 // 用法：
@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { LIMITS, LIMIT_KIND, ZERO_MARGIN_RATIO } from './domains/hub/hub-limits.mjs'
-import { AUDIT, CORE_LIB, HANDOFF_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './domains/hub/hub-metrics.mjs'
+import { AUDIT, CORE_LIB, HANDOFF_SRC, HUB_BASELINE_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './domains/hub/hub-metrics.mjs'
 import { inputSpace } from './domains/dsh/schedule-space.mjs'
 
 const HOME = homedir()
@@ -18,7 +18,8 @@ const STORAGES = join(HOME, '.dsh', 'storages')
 const SCHED = join(STORAGES, 'schedule.json')
 const SESSIONS = join(HOME, '.dsh', 'sessions')
 const BASELINE_DIR = join(WORKSPACE, 'logs', 'baseline')
-const GATE_SCRIPT = join(CORE_LIB, 'hub-baseline-check.mjs')
+// 发布门实现归记忆中枢（2027-01-02）：静态检查读对方文件，不读自迭代自己的副本。
+const GATE_SCRIPT = HUB_BASELINE_SRC || ''
 const MATRIX_SCRIPT = join(CORE_LIB, 'invariant-matrix.mjs')
 
 // ---------- 公共读数 ----------
@@ -472,3 +473,6 @@ function main() {
 }
 
 if (process.argv[1]?.endsWith('failure-pattern-probes.mjs')) main()
+
+
+

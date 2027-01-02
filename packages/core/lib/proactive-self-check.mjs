@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // 主动自查自修：把每轮收尾该做的机检打包为一条命令，输出异常清单。
 // 用法：node tools/proactive-self-check.mjs [--json]
 // 只读用户数据；临时快照写入 logs/probe/ 并立即清理。
@@ -132,7 +132,8 @@ if (caps.groups.baselineGuard) {
   const b = join(probeDir, 'selfcheck-b.json')
   const a = join(probeDir, 'selfcheck-a.json')
   try {
-    const gate = join(CORE_LIB, 'hub-baseline-check.mjs')
+    // 基线护栏归记忆中枢（2027-01-02 边界整理）：调用对方 CLI，不自带实现。
+    const gate = caps.hubBaselineCli
     const snap = (mode, out) => {
       const extra = lintCachePath ? ['--lint-cache', lintCachePath] : []
       const r = spawnSync(process.execPath, [gate, 'snapshot', mode, '--version', 'selfcheck', '--out', resolve(W, out), ...extra], { cwd: W, encoding: 'utf8' })
@@ -140,7 +141,7 @@ if (caps.groups.baselineGuard) {
     }
     snap('--before', b)
     snap('--after', a)
-    const cmp = JSON.parse(run('hub-baseline-check.mjs', ['compare', resolve(W, b), resolve(W, a), '--dry-run']))
+    const cmp = JSON.parse(runAbs(gate, ['compare', resolve(W, b), resolve(W, a), '--dry-run']))
     check('baselineSelfCheck', cmp.publishable && cmp.display.total === 0,
       'publishable=' + cmp.publishable + ' display=' + cmp.display.total + ' errors=' + cmp.errors.join(';'))
   } finally {
@@ -286,7 +287,7 @@ try {
 // 6c. 增长预算时序推演：把「当刻达标但将来必撞」的资源算成撞线天数，60 天内即判异常。
 try {
   if (caps.groups.growthBudget) {
-  const g = spawnSync(process.execPath, [join(W, 'tools', 'growth-budget-check.mjs')], { cwd: W, encoding: 'utf8' })
+  const g = spawnSync(process.execPath, [caps.hubGrowthCli], { cwd: W, encoding: 'utf8' })
   const out = (g.stdout ?? '') + (g.stderr ?? '')
   const nearRaw = /30 天内撞线：(\S+)/.exec(out)?.[1] ?? ''
   // 「无」是脚本的「没有撞线项」结论，不是一个资源名；原样当项名会产出「无 … 属已知待办」的误导文案。
@@ -326,14 +327,14 @@ try {
 
 // 9. 不变量覆盖门自举（S-022）：正例必须通过、反例（缺不变量声明）必须被拦，否则门只是摆设。
 try {
-  const okOut = run('hub-baseline-check.mjs', ['invariants', '--changes', join('logs', 'baseline', 'invariants-template.json')])
+  const okOut = runAbs(caps.hubBaselineCli, ['invariants', '--changes', join('logs', 'baseline', 'invariants-template.json')])
   let okParsed = null
   try { okParsed = JSON.parse(okOut.slice(okOut.indexOf('{'))) } catch {}
   checkIf('baselineGuard', 'invariantGatePositive', okParsed?.ok === true,
     '正例 ' + (okParsed?.ok === true ? '通过' : '未通过：' + String(okParsed?.errors ?? okOut).slice(0, 100)))
   const negPath = join(probeDir, 'invariants-negative.json')
   writeFileSync(negPath, JSON.stringify({ touch: ['schedule'], mechanism: true, coverage: ['tools/invariant-matrix.mjs'] }), 'utf8')
-  const negOut = run('hub-baseline-check.mjs', ['invariants', '--changes', negPath])
+  const negOut = runAbs(caps.hubBaselineCli, ['invariants', '--changes', negPath])
   let negParsed = null
   try { negParsed = JSON.parse(negOut.slice(negOut.indexOf('{'))) } catch {}
   rmSync(negPath, { force: true })
@@ -468,3 +469,7 @@ else {
 if (lintCachePath) { try { rmSync(lintCachePath, { force: true }) } catch {} }
 // 退出码只反映「自迭代自己的 blocking」；归属别的功能的越限走 advisory，不阻止自迭代收尾。
 if (result.severity.counts.blocking > 0) process.exitCode = 2
+
+
+
+
