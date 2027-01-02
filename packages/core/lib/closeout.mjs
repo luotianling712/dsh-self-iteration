@@ -140,7 +140,7 @@ export async function runCloseout(opts = {}) {
   try {
     const hostEntry = join(REPO_ROOT, 'packages', 'host', 'index.js')
     const src = existsSync(hostEntry) ? readFileSync(hostEntry, 'utf8') : ''
-    const ok = src.includes('【系统定义】') && src.includes('助手自身')
+    const ok = src.includes('【系统定义】') && src.includes('助手自身') && src.includes('【全权边界】')
     systemDefinition = { ok, file: hostEntry }
     if (!ok) issues.push('机检 [blocking/self] system-definition-missing：宿主注入里缺少【系统定义】段')
   } catch (e) {
