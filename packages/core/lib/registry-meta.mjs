@@ -24,7 +24,7 @@ const SELF_CHECK = join(CORE_LIB, 'proactive-self-check.mjs')
 const JUDGE_MODULE = join(CORE_LIB, 'weekly-invariant.mjs')
 const TEMPLATE = join(WORKSPACE, 'logs', 'baseline', 'invariants-template.json')
 const CRITERIA_REGISTRY = REGISTRY_PATH
-const KIND_VALUES = new Set(['absolute', 'delta', 'ratio', 'baseline'])
+const KIND_VALUES = new Set(['absolute', 'soft', 'delta', 'ratio', 'baseline'])
 
 function readText(path) {
   return existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -61,7 +61,7 @@ export function checkRegistryMeta(opts = {}) {
 
   // 1. LIMITS ↔ LIMIT_KIND
   for (const k of Object.keys(limits)) {
-    if (!(k in limitKind)) errors.push('LIMITS.' + k + ' 缺分类（LIMIT_KIND）——新上限必须先声明 absolute/delta/ratio/baseline')
+		if (!(k in limitKind)) errors.push('LIMITS.' + k + ' 缺分类（LIMIT_KIND）——新上限必须先声明 absolute/soft/delta/ratio/baseline')
   }
   for (const [k, kind] of Object.entries(limitKind)) {
     if (!(k in limits)) errors.push('LIMIT_KIND.' + k + ' 指向不存在的门限（孤儿键）')

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 门限单源（S-022 落地配套）：所有上限与基线只在此定义，其它脚本一律 import，禁止任何裸数字比较。
 // 抽出原因：hub-baseline-check 同时要 import 不变量覆盖门，若覆盖门再回头 import 门限会形成模块环。
-// LIMIT_KIND 是给「零余量」通用探测器用的分类：absolute 必须留缓冲，delta/ratio 是相对项，baseline 只作警示。
+// LIMIT_KIND 是给「零余量」通用探测器用的分类：absolute 必须留缓冲，soft 是软上限（超出只降级不丢数据，
+// 不参与零余量），delta/ratio 是相对项，baseline 只作警示。
 // 2026-12-27-v6：promptChars 口径修正——该值由记忆索引字数驱动（自动写入 prompt 含索引全文），
 // 用绝对值做硬门会在索引合法增长时永久误拦（S-016 同类）。改为「相对索引字数的膨胀比」做门，绝对值降为警告。
 export const THRESHOLDS_VERSION = '2026-12-27-v6'
@@ -34,7 +35,9 @@ export const LIMIT_KIND = Object.freeze({
   indexBytes: 'absolute',
   indexBytesDelta: 'delta',
   rolling3BytesDelta: 'delta',
-  injectedCount: 'absolute',
+  // 2027-01-02 口径修正：注入条数是软上限（超出只是索引行装不进上下文，正文仍可检索），
+  // 不参与「零余量」硬判；此前标 absolute 导致 139/160（13.1% 余量）被当成永久零余量告警。
+  injectedCount: 'soft',
   injectedCountDelta: 'delta',
   warnings: 'absolute',
   highSimilar: 'absolute',

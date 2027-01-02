@@ -232,10 +232,20 @@ export function markFailed(id, { error = '', sessionId = null, pid = null } = {}
 export function tasksText({ limit = 6, sessionId = null, pid = null } = {}) {
   const open = pendingTasks({ limit, sessionId, pid })
   if (!open.length) return ''
-  const items = open.map((t) => `- ${t.id}｜${t.action}｜${t.title}`).join('\n')
+  // 2027-01-02：待办标题里的读数（如「injectedCount: 137 > 130」）是入队当时的巡检快照，
+  // 注入时极易被当成现值——实测复跑已绿、注入仍在报旧红。给每条带年龄，并统一声明要复跑。
+  const ageLabel = (t) => {
+    const ms = Number(t.at ?? 0) > 0 ? Date.now() - Number(t.at) : -1
+    if (ms < 0) return '年龄未知'
+    const m = Math.round(ms / 60000)
+    if (m < 60) return `${m}分钟前入队`
+    const h = Math.round(m / 60)
+    return h < 48 ? `${h}小时前入队` : `${Math.round(h / 24)}天前入队`
+  }
+  const items = open.map((t) => `- ${t.id}｜${t.action}｜${t.title}（${ageLabel(t)}）`).join('\n')
   // 措辞边界（2027-01-02）：待办层结构下，无主任务不广播；会话在结束自己那一轮时认领，
   // 因此这里只列「归属本会话」的任务，且不写「先逐条执行再继续本任务」这类硬打断。
-  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先完成当前用户任务，空闲时再处理。\n${items}\n执行约定：用 tasks.mjs running <id> 领取（任务须已归属本会话；无主任务由本会话在轮结束时认领）；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；裁决不追写 adjudicate <id>（同形状不再回灌）；全程只报结果，不逐步汇报。`
+  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先完成当前用户任务，空闲时再处理。\n${items}\n读数口径：标题里的数值是入队时的巡检快照，执行前先复跑核实现值（closeout --json / 对应检查 CLI），过期读数不得当结论。\n执行约定：用 tasks.mjs running <id> 领取（任务须已归属本会话；无主任务由本会话在轮结束时认领）；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；裁决不追写 adjudicate <id>（同形状不再回灌）；全程只报结果，不逐步汇报。`
 }
 
 /** 清理：done/failed 超过 7 天、且保留最近 200 条。 */

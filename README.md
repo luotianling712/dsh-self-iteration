@@ -1,6 +1,6 @@
 # dsh-self-iteration
 
-DeepSeek Harness 的自迭代运行时（v4.2 + G7）：把「发现 → 诊断 → 实验 → 修复 → 验证 → 学习」接成一套可安装、可回滚、可审计的插件。包版本与内部阶段代号的区别见 `VERSIONING.md`（当前对外版本 0.4.0）。
+DeepSeek Harness 的自迭代运行时（v4.2 + G7）：把「发现 → 诊断 → 实验 → 修复 → 验证 → 学习」接成一套可安装、可回滚、可审计的插件。包版本与内部阶段代号的区别见 `VERSIONING.md`（当前对外版本 0.4.5）。
 
 ## 它做什么
 
@@ -24,11 +24,11 @@ DeepSeek Harness 的自迭代运行时（v4.2 + G7）：把「发现 → 诊断 
 
 ```bash
 # 从 npm（发布后）
-plugin_manager install_bundle  dsh-self-iteration@0.4.0
+plugin_manager install_bundle  dsh-self-iteration@0.4.5
 
 # 或从本地 tarball
 npm pack
-plugin_manager install_bundle  ./dsh-self-iteration-0.4.0.tgz
+plugin_manager install_bundle  ./dsh-self-iteration-0.4.5.tgz
 ```
 
 安装后在 profile patch 里会出现 `id: self-iteration`，可用 `list_plugins` 确认。
@@ -73,6 +73,11 @@ npm run pack:all            # 打包 bundle（= npm pack，产出 dsh-self-itera
 - 0.2.0（v4.1）：撤销通道（单条回滚、锚集隔离、判据失效、多源交叉）、诊断/实验式修复、观察窗口、前瞻登记评估落盘。
 - 0.3.0（v4.2 + G7）：执行队列与自动生效、宿主指纹口径、自身自修（凭据/资源基线/事故→候选/系统定义常驻注入）、测试隔离护栏。版本规则见 `VERSIONING.md`。
 - 0.4.0（2027-01-02）：注入读数统一到真实装填口径（`realInjection`）、注入条数门限改为软上限 160、记忆层重复对单独计数、写入侧校验拒绝不再计为插件缺陷、认领链路无论结果都留痕。
+- 0.4.1（2027-01-02）：系统定义段新增【全权边界】，约束类规则由插件常驻注入，不再寄存于记忆条目（记忆治理静音后不会消失）。
+- 0.4.2（2027-01-02）：`closeout` 常驻注入自检加内容断言——注入里必须同时出现【系统定义】【助手自身】【全权边界】三段，整段被删改写即报错。
+- 0.4.3（2027-01-02）：跨插件门限一致性测试（本插件 `domains/hub/hub-limits.mjs` 与记忆中枢 `hub-health-limits.js` 的 `injectedCount` / `indexBytes` / `highSimilar` 对拍）+ 新增记忆中枢侧硬编码扫描；修复工作区 `tools/hub-baseline-check.mjs`、`tools/growth-budget-check.mjs` 的陈旧转发壳（原来指向已删除文件，执行即 `ERR_MODULE_NOT_FOUND`）。测试基线 151/151。
+- 0.4.4（2027-01-02）：把「第三副本」也纳入对拍（记忆中枢 auto-sink 必须取 `LIMITS.injectedCount`、废弃 130）；待办注入标注入年龄并要求执行前复跑核实，消除「复跑已绿、注入仍报旧红」；文档数字刷新到 152/152。
+- 0.4.5（2027-01-02）：`injectedCount` 分类由 `absolute` 改 `soft`——软上限不再参与零余量判据（139/160 曾被误报为永久零余量）；`registry-meta` 的合法分类集合加 `soft`。
 
 ## 许可
 

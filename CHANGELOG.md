@@ -1,3 +1,21 @@
+# Changelog
+
+版本号规则见 `VERSIONING.md`（n.n.n；主版本=重大更新，次版本=一般功能/行为改进，修订号=极小更新；低位归零、多层取最高；`package.json` / 本文件顶部 / git tag `vX.Y.Z` 三处一致）。
+
+## 0.4.5 — 2027-01-02
+
+- 软上限口径修正：`LIMIT_KIND.injectedCount` 由 `absolute` 改为 `soft`。注入条数超出只是索引行装不进上下文、正文仍可检索，属降级不属数据错误，**不应参与「零余量」**；此前标 absolute 使 139/160（余量 13.1%）被当成永久零余量告警，收尾长期挂着一条假 advisory。
+- `registry-meta.mjs`：`KIND_VALUES` 增加 `soft`，分类说明同步（新上限必须声明 absolute/soft/delta/ratio/baseline）。
+- 零余量探针逻辑不变（只处理 `absolute`），因此软上限自动退出该判据，不需要在白名单里写死键名。
+- 测试基线 152/152，不变量全过。
+
+## 0.4.4 — 2027-01-02
+
+- 门限单源补洞：跨插件对拍新增「记忆中枢第三副本扫描」——记忆中枢 `packages/core/lib/auto-sink.js` 与 `tools/auto-sink.mjs` 的阈值必须取 `LIMITS.injectedCount`，`THRESHOLD_COUNT` 不得再写数字，废弃门限 130 出现即失败（此前对拍只认两份 LIMITS，扫不到 auto-sink 的 130，等于单源声明没有执行面）。
+- 待办注入防陈旧：`tasksText` 给每条待办标「N分钟/小时前入队」，并声明标题里的读数是巡检快照、执行前须复跑核实现值（实测复跑已绿、注入仍报旧红的假红）。
+- 文档刷新：README 对外版本 0.4.3；状态节补 0.4.1–0.4.4；目标定义验收命令 59→151、发布门 91/91→151/151；`module-ownership.md` 同步。CHANGELOG 标题与版本规则移回文件顶部（此前被新条目挤到第 10 行）。
+- 测试基线 152/152（新增跨插件第三副本扫描 1 条）。
+
 ## 0.4.3 — 2027-01-02
 
 - 新增跨插件门限一致性测试：自迭代 domains/hub/hub-limits.mjs 与记忆中枢 hub-health-limits.js 的 injectedCount/indexBytes/highSimilar 必须相等，单侧改动即失败（记忆中枢仓库缺席时静默跳过）。
@@ -6,10 +24,6 @@
 ## 0.4.2 — 2027-01-02
 
 - closeout 的常驻注入自检加内容断言：除【系统定义】【助手自身】外，还要求注入里出现【全权边界】，防止定义段被改写后规则悄悄消失（整段删除原本已能报出）。
-
-# Changelog
-
-版本号规则见 `VERSIONING.md`（n.n.n；主版本=重大更新，次版本=一般功能/行为改进，修订号=极小更新；低位归零、多层取最高；`package.json` / 本文件顶部 / git tag `vX.Y.Z` 三处一致）。
 
 ## 0.4.1 — 2027-01-02
 

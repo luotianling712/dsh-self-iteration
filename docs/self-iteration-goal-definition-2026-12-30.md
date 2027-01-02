@@ -148,8 +148,10 @@ CI 首轮（e37d05a）暴露 `canSyncInstallCopy` 在无工作区布局的 Linux
 
 ## 七、验收命令
 
+> 下列条数为**当前基线**（2027-01-02），不是历史快照；历史进度表里的旧条数（59/91/96/110）仅作当时的记录，复跑以本段与 CI 为准。
+
 ```powershell
-npm test                                   # 59 条
+npm test                                   # 151 条
 node packages/core/lib/closeout.mjs --json --workspace <工作区目录>
 node packages/core/lib/inspect.mjs          # 巡检：候选/诊断/自动修/热重载请求
 node packages/core/lib/diagnose.mjs --all   # 竞争假设 + 可执行复现
@@ -176,7 +178,7 @@ node packages/core/lib/external.mjs
 6. **时间阈值依据**：15 分钟（收尾新鲜度）、24 小时（画像/效果过期）、5 轮（观察窗口）、20 轮（前瞻评估）、60 分钟（巡检）均为经验值；调整须同时改本文档与测试。（已定，2026-12-31）
 7. **数据保留与隐私**：jsonl 台账长期保留（体积小）；诊断证据只存摘要（≤200 字/条）；外部事实只存 hash 与字节数，不存正文；`backups/` 保留最近 20 份。（已定，2026-12-31）
 8. **术语表**：候选 candidate、检查 check、观察窗口 observation、黑名单 blacklist、前瞻登记评估 evaluation、停机线 stopline、邻近层 delivery。（暂定，随代码注释同步）
-9. **发布语义**：版本语义化；发布门 = 测试 91/91 + 不变量全过 + CI 两 job 绿 + 机检 ok；回滚 = 恢复旧 tgz 或还原安装副本快照。（已定，2026-12-31）
+9. **发布语义**：版本语义化；发布门 = 测试 151/151 + 不变量全过 + CI 两 job 绿 + 机检 ok；回滚 = 恢复旧 tgz 或还原安装副本快照。（已定 2026-12-31，条数按 2027-01-02 基线刷新）
 
 ### P2 影响体验
 
