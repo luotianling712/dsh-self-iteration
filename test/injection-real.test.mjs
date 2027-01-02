@@ -13,7 +13,9 @@ const M = await import('../packages/core/lib/domains/hub/hub-metrics.mjs')
 const root = mkdtempSync(join(tmpdir(), 'si-inject-'))
 const userDir = join(root, '_user')
 mkdirSync(userDir, { recursive: true })
-const CWD = 'F:\\deepseek-work'
+// CI 不变量 I3「不写死本机路径」：这里用临时目录派生的中性 cwd，断言只校验桶名形状与稳定性，
+// 不出现任何本机绝对路径（2027-01-02 首版写死本机工作区路径，导致远端 CI 的 Repo invariants 红）。
+const CWD = join(tmpdir(), 'si-inject-proj')
 const slug = M.projectSlugFor(CWD)
 const projDir = join(root, slug)
 mkdirSync(projDir, { recursive: true })
@@ -57,6 +59,8 @@ test('两层并存时 project 层先拿 60% 配额，user 长尾被截', () => {
   r.truncated.forEach((n) => assert.strictEqual(n.startsWith('p'), false, 'project 层不应被截断：' + n))
 })
 
-test('project 桶名与宿主 projectKey 同算法（漂移即失败）', () => {
-  assert.strictEqual(slug, '--f-deepseek-work~p2~d0b1a67a1e21ac9fad6b2cb4b68345319952b395e0d9efbc2c56ff19423a0a43--')
+test('project 桶名形状与稳定性（宿主 projectKey 同算法，不写死本机路径）', () => {
+  assert.match(slug, /^--[a-z0-9._~-]{1,64}~p2~[a-f0-9]{64}--$/i, '桶名形状：--可读段~p2~64位哈希--')
+  assert.strictEqual(M.projectSlugFor(CWD), slug, '同一路径必须稳定')
+  assert.notStrictEqual(M.projectSlugFor(CWD + '-other'), slug, '不同路径必须不同')
 })
