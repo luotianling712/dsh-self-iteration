@@ -56,7 +56,8 @@ function upsert(rows, { topic, text, source, confidence = 0.7, status = 'active'
     r.confidence = Math.min(1, +((Number(r.confidence) || 0.5) + 0.1).toFixed(2))
     if (source && !(r.sources ?? []).includes(source)) r.sources = [...(r.sources ?? []), source].slice(-8)
     if (text) r.text = text
-    if (status) r.status = status
+    // 自动抽取只产生 candidate；已有的 active（人工维护的静态偏好）不被候选覆盖降级。
+    if (status && !(status === 'candidate' && r.status === 'active')) r.status = status
     rows[i] = r
   } else {
     rows.push({ id: 'pref-' + topic, topic, text: text || topicText(topic), status, confidence, sources: source ? [source] : [], createdAt: at, lastConfirmedAt: at })
@@ -79,7 +80,7 @@ export function syncFromCorrections(rows = readPreferences(), corrections = [], 
   for (const c of corrections) {
     if (isMisjudgedCorrection(c)) continue
     const topics = topicsOf(c.snippet ?? c.cue ?? '')
-    for (const topic of topics) rows = upsert(rows, { topic, source: `correction:seq=${c.seq}`, confidence: 0.8, at: now })
+    for (const topic of topics) rows = upsert(rows, { topic, source: `correction:seq=${c.seq}`, confidence: 0.8, status: 'candidate', at: now })
   }
   return rows
 }
@@ -90,7 +91,7 @@ export function syncFromUserText(text = '', meta = {}, now = new Date().toISOStr
   const topics = topicsOf(text)
   if (!topics.length) return readPreferences()
   let rows = readPreferences()
-  for (const topic of topics) rows = upsert(rows, { topic, source: `message:${meta.sessionId ?? ''}:${meta.seq ?? ''}`, confidence: 0.6, at: now })
+  for (const topic of topics) rows = upsert(rows, { topic, source: `message:${meta.sessionId ?? ''}:${meta.seq ?? ''}`, confidence: 0.6, status: 'candidate', at: now })
   writePreferences(rows)
   return rows
 }

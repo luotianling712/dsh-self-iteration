@@ -18,6 +18,7 @@ import { collectProbes, readProbes } from './probes.mjs'
 import { checkInvariants, readInvariants } from './invariants.mjs'
 import { detectDataRoot, restoreFromMirror, verifyRestored } from './data-root.mjs'
 import { inspectProfile } from './profile-integrity.mjs'
+import { recordAdjudication } from './adjudication.mjs'
 import { detectVanished } from './resource-baseline.mjs'
 
 const ACTIONS = join(DATA_DIR, 'actions.jsonl')
@@ -407,10 +408,20 @@ export function approveCandidates(opts = {}) {
     if (!existsSync(CANDIDATES)) return { approved: 0 }
     const bt = opts.backtest ?? readBacktestReport()
     const inv = opts.invariants ?? checkInvariants()
-    if (!(bt && bt.ok) || !(inv && inv.ok)) return { approved: 0, reason: 'gate-failed' }
+    if (!(bt && bt.ok) || !(inv && inv.ok)) {
+      recordAdjudication({ kind: 'rule', subject: 'rule-batch', verdict: 'reject', reason: 'gate-failed', gates: [
+        { id: 'R2', pass: !!(bt && bt.ok), note: '自身回测' }, { id: 'R3', pass: !!(inv && inv.ok), note: '不变量' },
+      ] })
+      return { approved: 0, reason: 'gate-failed' }
+    }
     const rows = readFileSync(CANDIDATES, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
     let approved = 0
-    for (const r of rows) if (r.kind === 'rule' && r.status === 'proposed' && r.text) { r.status = 'approved'; r.approvedAt = nowIso(); approved += 1 }
+    for (const r of rows) if (r.kind === 'rule' && r.status === 'proposed' && r.text) {
+      r.status = 'approved'; r.approvedAt = nowIso(); approved += 1
+      recordAdjudication({ kind: 'rule', subject: r.id ?? 'rule', verdict: 'approve', reason: 'backtest+invariants-passed', gates: [
+        { id: 'R1', pass: !!(r.text && r.when), note: '有 text/when' }, { id: 'R2', pass: true, note: '自身回测 ok' }, { id: 'R3', pass: true, note: '不变量 ok' },
+      ] })
+    }
     if (approved > 0) writeFileSync(CANDIDATES, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
     return { approved }
   } catch { return { approved: 0 } }

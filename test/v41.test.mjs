@@ -45,6 +45,20 @@ test('A：崩溃自愈——上个进程无 clean 且有待重启补丁时自动
   assert.equal(snaps.readPendingRestart(), null)
 })
 
+test('A2：同一进程内热重载（pid 相同）不按崩溃回滚待生效补丁', () => {
+  const target = join(DATA, 'code-hot.mjs')
+  writeFileSync(target, 'export const v = 1\n')
+  const s = snaps.snapshot({ kind: 'code', files: [target], label: 'hot-reload' })
+  writeFileSync(target, 'export const v = 2\n')
+  snaps.writePendingRestart({ patchId: 'p-hot', snapshotId: s.id, file: target })
+  snaps.markBoot(process.pid)
+  const r = snaps.crashRecover()
+  assert.equal(r.crashed, false)
+  assert.equal(readFileSync(target, 'utf8'), 'export const v = 2\n')
+  assert.ok(snaps.readPendingRestart())
+  snaps.clearPendingRestart()
+})
+
 test('B：轨迹记录工具序列、重试与失败', () => {
   const session = { id: 's-trace' }
   onTraceEvent(session, { type: 'tool/call', data: { name: 'pwsh' } })

@@ -26,11 +26,21 @@ test('分级报告把 blocking / advisory / n/a 分开', () => {
 })
 
 test('多源交叉：单侧红入疑似误判，双侧红才 blocking', () => {
-  const a = crossCheck({ live: { injectedCount: 120, bytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  const a = crossCheck({ live: { injectedCount: 120, activeRows: 120, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
   assert.equal(a.ok, true)
-  const b = crossCheck({ live: { injectedCount: 140, bytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  const b = crossCheck({ live: { injectedCount: 140, activeRows: 140, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
   assert.equal(b.ok, false)
   assert.equal(b.checks[0].agreement, 'disagreement')
+})
+
+test('多源交叉：注入超预算但全量索引两侧一致，不判单侧分歧', () => {
+  const r = crossCheck({
+    live: { injectedCount: 120, activeRows: 140, bytes: 16384, indexBytes: 18113 },
+    lint: { activeMemories: 140, indexBytes: 18113 },
+  })
+  assert.equal(r.ok, true) // 两侧都越限 → both-red，非单侧疑似误判
+  assert.equal(r.checks[0].agreement, 'both-red')
+  assert.equal(r.checks[1].agreement, 'both-red')
 })
 
 test('外部 fixture 第二意见与判据一致', (t) => {

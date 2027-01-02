@@ -64,6 +64,14 @@ test('回灌抑制：已裁决不追后，同形状告警（仅读数变化）�
   assert.equal(T.pendingTasks({ limit: 100 }).some((t) => t.id === 'adj-1'), false)
 })
 
+test('回灌抑制：小数读数变化仍视为同形状（44783.5→60534.5、5369→5345.5）', () => {
+  assert.ok(T.enqueue({ id: 'adj-dec', kind: 'behavior', severity: 'medium', title: '轨迹偏离基线：slowestMs 中位 44783.5 vs 5369（z=4.95，up）' }).id)
+  assert.equal(T.adjudicate('adj-dec', { detail: '不追' }).ok, true)
+  const r = T.enqueue({ id: 'adj-dec', kind: 'behavior', severity: 'medium', title: '轨迹偏离基线：slowestMs 中位 60534.5 vs 5345.5（z=6.96，up）' })
+  assert.equal(r.skipped, 'adjudicated')
+  assert.equal(T.pendingTasks({ limit: 100 }).some((t) => t.id === 'adj-dec'), false)
+})
+
 test('回灌抑制：出现新形状（新越线）时重新入队', () => {
   assert.ok(T.enqueue({ id: 'adj-2', kind: 'hub', severity: 'medium', title: 'noZeroMargin：highSimilar=150/15' }).id)
   T.adjudicate('adj-2', { detail: '不追' })

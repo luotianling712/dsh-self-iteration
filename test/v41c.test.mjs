@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -88,4 +88,18 @@ test('未预设类别：轨迹分布偏离基线被检出（不依赖手写候�
   assert.equal(r.ok, true)
   assert.ok(r.deviations.length >= 1)
   assert.ok(r.deviations.some((d) => d.metric === 'steps'))
+})
+
+test('审计回归：轨迹统计偏离只进报告，不再自动派成 agent 待办', async () => {
+  const { inspect } = await import('../packages/core/lib/inspect.mjs')
+  const rows = []
+  for (let i = 0; i < 35; i++) rows.push({ at: new Date(Date.now() - (45 - i) * 60000).toISOString(), sessionId: 's' + i, steps: 5, tools: ['read'], retries: 0, failedCalls: 0, slowestMs: 500, turnMs: 1000 })
+  for (let i = 0; i < 10; i++) rows.push({ at: new Date(Date.now() - (10 - i) * 60000).toISOString(), sessionId: 'r' + i, steps: 45, tools: Array(45).fill('pwsh'), retries: 40, failedCalls: 0, slowestMs: 70000, turnMs: 100000 })
+  writeFileSync(join(DATA, 'traces.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  const r = inspect({ autoRepair: false, request: false })
+  assert.ok((r.anomalies ?? []).some((d) => d.metric === 'steps'))
+  const tasks = existsSync(join(DATA, 'tasks.jsonl'))
+    ? readFileSync(join(DATA, 'tasks.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l))
+    : []
+  assert.equal(tasks.some((t) => /^anomaly(-task)?:/.test(String(t.id))), false)
 })

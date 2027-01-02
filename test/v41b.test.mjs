@@ -33,10 +33,12 @@ test('假设挂实验：attachExperiment 写回证据', () => {
 
 test('习惯验证用例：verifyHabits 全部命中预期场景', async () => {
   const { registerHabits, verifyHabits } = await import('../packages/core/lib/habits.mjs')
-  registerHabits([{ id: 'h-v', scene: 'verify', avoid: '不要凭推断说完成', source: 'unit' }])
+  registerHabits([{ id: 'h-v', scene: 'verify', avoid: '以后每次改完都要验证，不要没测就说完成', source: 'unit' }])
   const r = verifyHabits()
   assert.equal(r.failed, 0)
   assert.ok(r.total >= 1)
+  // 验证对象必须是习惯原文，而不是与习惯无关的通用模板
+  assert.ok(r.rows.some((x) => x.id === 'h-v' && x.input === '以后每次改完都要验证，不要没测就说完成'))
 })
 
 test('自动衔接：可修候选经 repairOne 直接修复并写 actions', () => {

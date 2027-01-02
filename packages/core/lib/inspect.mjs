@@ -60,38 +60,14 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
   const at = new Date().toISOString()
   const probes = collectProbes()
   const candidates = discover({ probes })
-  // 未预设类别：轨迹分布偏离历史基线也作为候选（不在手写清单里），交给诊断/假设解读。
+  // 未预设类别：轨迹分布偏离历史基线只作观测（进报告，不进候选/待办）。
+  // 2027-01-01 审计：全局基线把读文件、批处理、视频、建站混在一起，此前 4 次偏离
+  // （slowestMs×2、retries、steps）全部裁决为合法工作负载变化而非故障。统计偏离 ≠ 故障；
+  // 直接塞成强制待办会让 agent 反复排查非问题。要处置必须先由诊断/假设坐实根因再入队。
   const anomalies = detectAnomalies({ rows: readTraces(500) })
-  if (anomalies.ok) {
-    for (const d of anomalies.deviations) {
-      candidates.push({
-        id: 'anomaly:' + d.metric,
-        kind: 'behavior',
-        severity: 'medium',
-        title: `轨迹偏离基线：${d.metric} 中位 ${d.recent} vs ${d.baseline}（z=${d.z}，${d.direction}）`,
-        evidence: JSON.stringify(d),
-        rootCause: '未知偏离（未预设类别），需假设生成解读',
-        autoFixable: false,
-        needsConfirm: '记录并观察；由假设生成给出解释与检查',
-      })
-    }
-  }
-  // v4.2 P2：按任务类型的场景基线偏离（同样属于未预设类别）。
+  // v4.2 P2：按任务类型的场景基线偏离，同样只观察不派待办（同任务内的耗时/事件数也会
+  // 随任务体量自然变化，5 轮中位数的 z 值不足以断言故障）。
   const taskAnomalies = detectTaskAnomalies({ rows: readSignals(800) })
-  if (taskAnomalies.ok) {
-    for (const d of taskAnomalies.deviations) {
-      candidates.push({
-        id: 'anomaly-task:' + d.task + ':' + d.metric,
-        kind: 'behavior',
-        severity: 'medium',
-        title: `任务「${d.task}」${d.metric} 偏离自身基线：${d.recent} vs ${d.baseline}（z=${d.z}）`,
-        evidence: JSON.stringify(d),
-        rootCause: '该任务类型的耗时/失败/步数分布异常，需按场景解读',
-        autoFixable: false,
-        needsConfirm: '按任务类型排障：查该场景的工具序列与失败点，再决定修探针或修流程',
-      })
-    }
-  }
   const diag = diagnoseAll()
   const traces = traceStats(50)
 
@@ -170,6 +146,7 @@ function inspectCore({ request = true, autoRepair = true } = {}) {
     reload,
     experiments,
     anomalies: anomalies.deviations ?? [],
+    taskAnomalies: taskAnomalies.deviations ?? [],
     openRequests: openRequests().length,
     requestId: req?.id ?? null,
     causes: causeLog.recorded,

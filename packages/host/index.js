@@ -182,7 +182,15 @@ export function statusText(force = false) {
   } catch {}
   // 系统定义常驻注入：定义只存在记忆正文时是「召回才生效」，日常对话会退回默认语义（系统=软件），
   // 已导致 2026-12-31 三次把助手排除在系统外。改为此处每轮固定注入。
-  const SYSTEM_DEFINITION = '【系统定义】系统＝DSH 宿主与运行时＋自迭代插件＋助手自身（含本会话的你）＋外部约束；助手的行为属系统内部执行面，按问题修自身即系统自修，不算依赖人。自身问题必须自修（检测盲区、检查项缺失、代码/副本不一致、自身台账损坏），修复不得以用户提供内容为前提；只有需用户提供「实物」的外部问题才允许等。'
+  // 2027-01-01 补：用户是目标提供者、不在执行面；对象/目标不明须先确认。此前缺这一句，
+  // 注入只剩「一切自修、不问用户」，被推成业务对象也不问（seq=848/882）。
+  // 单一来源：边界正文见 docs/self-iteration-goal-definition-2026-12-30.md「不可验收项的可判定化」节。
+  const SYSTEM_DEFINITION = '【系统定义】系统＝DSH 宿主与运行时＋自迭代插件＋助手自身（含本会话的你）＋外部约束；助手的行为属系统内部执行面，按问题修自身即系统自修，不算依赖人。用户是目标提供者、不在执行面，任务目标或交付物位置或对象身份不明确时必须先向用户确认，这属目标提供者介入，不违反零干涉。自身问题必须自修（检测盲区、检查项缺失、代码/副本不一致、自身台账损坏），修复不得以用户提供内容为前提；只有需用户提供「实物」的外部问题才允许等。'
+  // 一致性断言：注入必须含「目标提供者」边界。删掉这句会让日常语义退回「一切自修不问用户」，
+  // 2027-01-01 已因缺此边界连续误判对象（seq=848/882）。改动本字符串时不得删掉该关键词。
+  if (!SYSTEM_DEFINITION.includes('目标提供者')) {
+    console.warn('[self-iteration] 系统定义注入缺少「目标提供者」边界，已退回只自修不问的语义，见 docs/self-iteration-goal-definition-2026-12-30.md')
+  }
   const text = [SYSTEM_DEFINITION, parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText()]
     .filter(Boolean).join('')
   cache = { at: now, text }
@@ -335,8 +343,9 @@ export function apply(ctx, config = {}) {
         profileCache.turns += 1
         if (profileCache.turns >= 5 || Date.now() - profileCache.at > 600000) {
           buildProfile()
-          // v4.1 F/G：习惯提取（隐式否定与纠正）与前瞻评估到期结算，随画像节流一起跑，省读盘。
-          // v4.2 P3：隐式信号学习——重复要求/追问/换话题时，把该轮用户文本当隐式习惯来源（不问用户）。
+          // v4.1 F/G：习惯提取与前瞻评估到期结算，随画像节流一起跑，省读盘。
+          // 2027-01-01：追问/重复/换话题不再是习惯来源——只有本身就是明确否定指令的文本才收录。
+          // 一次提问或抱怨不是一条偏好；extractHabits 内统一把关，隐式路径同样只收指令句。
           try {
             const implicit = (lastSig && (lastSig.repeatRequest || lastSig.followUp || lastSig.switchTopic) && learnState.lastUserText)
               ? [learnState.lastUserText] : []

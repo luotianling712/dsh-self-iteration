@@ -87,7 +87,7 @@ export function enqueueCandidates(candidates = []) {
 
 /** 告警形状签名：去掉实测数字（读数每次巡检都可能变），同一失败形状签名稳定。 */
 export function taskSignature(title = '') {
-  return String(title).replace(/\d+/g, '#')
+  return String(title).replace(/\d+(?:\.\d+)?/g, '#')
 }
 
 /** 队列里的待重载任务（apply-marker 与磁盘不一致时由巡检写入）。 */

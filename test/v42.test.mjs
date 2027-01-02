@@ -45,8 +45,25 @@ test('P2：基线无波动（mad=0）时不判，防止小样本误报', () => {
   assert.equal(r.deviations.length, 0)
 })
 
-test('P3：隐式文本（无否定词）命中场景时收录，泛化文本不收', () => {
+test('P3（2027-01-01 收紧）：隐式文本只有在本身就是明确否定指令时才收录', () => {
   const h = extractHabits({ implicitTexts: ['排版还是有问题，数字和单位之间还是有空格', '就这样吧', '改一下这个'] })
-  assert.ok(h.some((x) => x.source === 'implicit'))
-  assert.equal(h.length, 1) // 其余两条落不到具体场景
+  assert.equal(h.length, 0) // 追问/抱怨不是偏好指令
+  const h2 = extractHabits({ implicitTexts: ['不要再每轮都重新排版'] })
+  assert.equal(h2.length, 1)
+  assert.equal(h2[0].source, 'implicit')
+  assert.equal(h2[0].scene, 'style')
+})
+
+test('审计回归：问句/抱怨/含「特别」的陈述不沉淀为习惯，明确否定指令才收录', () => {
+  const h = extractHabits({
+    texts: ['如果单独将自迭代安装到别的agent中，是否还能实现基本功能', '这个方案特别贵'],
+    corrections: [
+      { snippet: '我说的是要我提醒自迭代才能修复问题根因，这个有改进吗' },
+      { snippet: '定时巡检只能发现已有的类似问题，我说的是未遇到过的问题' },
+      { snippet: '回答要结论先行，不要太长' },
+    ],
+    implicitTexts: ['以后不要分阶段，一次做完', '回答要结论先行，不要太长'],
+  })
+  assert.deepEqual(h.map((x) => x.scene).sort(), ['pace', 'style'])
+  assert.equal(h.some((x) => /[?？]|吗|是否/.test(x.avoid)), false)
 })

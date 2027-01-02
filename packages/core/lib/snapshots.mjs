@@ -79,6 +79,9 @@ export function crashRecover() {
   if (!lastBoot) return { crashed: false, recovered: false }
   const cleaned = log.some((r) => r.action === 'clean' && r.at >= lastBoot.at)
   if (cleaned) return { crashed: false, recovered: false }
+  // 同一进程内 set_plugin 关→开是热重载，不是崩溃：旧 boot 后没有 clean 不代表进程死过。
+  // 不做这一步会把刚写入的待生效补丁当崩溃前改动回滚，热重载永远加载不到补丁。
+  if (lastBoot.pid === process.pid) return { crashed: false, recovered: false }
   const pending = readPendingRestart()
   if (pending?.snapshotId) {
     const r = restore(pending.snapshotId)

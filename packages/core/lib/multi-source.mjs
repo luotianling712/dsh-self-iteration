@@ -11,12 +11,25 @@ const SUSPECT = join(DATA_DIR, 'suspected-misjudgments.jsonl')
 
 /** 两套独立测量：A=当前实时索引行/字节；B=memory-lint 输出。 */
 export function crossCheck(opts = {}) {
-  const live = opts.live ?? liveInjection()
-  const lint = opts.lint ?? runLint()
-  const sources = [
-    { name: 'live-index', count: live.injectedCount, bytes: live.bytes },
-    { name: 'memory-lint', count: lint.activeMemories ?? null, bytes: lint.indexBytes },
-  ]
+  // 同一不变量的两套独立测量：活跃索引条目数 + 全量 MEMORY.md 字节数。
+  // 不用 liveInjection().bytes（按 maxBytes 截断后的注入字节），那会与 memory-lint 的
+  // indexBytesTotal（全量文件字节）永远是两套量纲，索引一超预算就必然「单侧越限」。
+  // 实时会话可能并发写 MEMORY.md：两侧读数不一致时重采一次，仍不一致才记疑似误判。
+  const sources = []
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const live = opts.live ?? liveInjection()
+    const lint = opts.lint ?? runLint()
+    sources.length = 0
+    sources.push(
+      { name: 'live-index', count: live.activeRows ?? live.injectedCount, bytes: live.indexBytes ?? live.rawBytes },
+      { name: 'memory-lint', count: lint.activeMemories ?? null, bytes: lint.indexBytes },
+    )
+    if (!opts.live && !opts.lint) {
+      const countOk = sources[0].count === sources[1].count
+      const bytesOk = sources[0].bytes === sources[1].bytes
+      if (countOk && bytesOk) break
+    } else break
+  }
   const compare = (field, limit) => {
     const values = sources.map((s) => ({ name: s.name, v: s[field] })).filter((x) => typeof x.v === 'number')
     if (values.length < 2) return { field, ok: true, agreement: 'insufficient-sources', values }

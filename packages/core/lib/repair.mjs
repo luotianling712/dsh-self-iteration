@@ -8,6 +8,7 @@ import { basename, join } from 'node:path'
 import { DATA_DIR } from './data-dir.mjs'
 import { snapshot, restore, writePendingRestart, readPendingRestart, clearPendingRestart } from './snapshots.mjs'
 import { runChecks } from './hypothesize.mjs'
+import { recordAdjudication } from './adjudication.mjs'
 
 export const SANDBOX = join(DATA_DIR, 'sandbox')
 export const REPAIRS = join(DATA_DIR, 'repairs.jsonl')
@@ -25,9 +26,13 @@ export function startPatch({ file, content, label = '', checks = [] } = {}) {
   if (!existsSync(target)) return { ok: false, stage: 'target-missing', file: target }
   // 判据门限单源永不自动改（口径 2026-12-31）：改坏会失去判断基准。
   if (/severity\.mjs$|benchmark\.mjs$|criteria-dsl\.mjs$/.test(target)) {
+    recordAdjudication({ kind: 'code-patch', subject: target, verdict: 'reject', reason: 'forbidden-target', gates: [{ id: 'P1', pass: false, note: '判据门限单源不自动改，需人工确认' }] })
     return { ok: false, stage: 'forbidden-target', file: target, reason: '判据门限单源不自动改，需人工确认' }
   }
-  if (!checks.length) return { ok: false, stage: 'no-check', reason: 'v4.1 要求每次修补至少配一条可复跑检查' }
+  if (!checks.length) {
+    recordAdjudication({ kind: 'code-patch', subject: target, verdict: 'reject', reason: 'no-check', gates: [{ id: 'P2', pass: false, note: '无可用检查' }] })
+    return { ok: false, stage: 'no-check', reason: 'v4.1 要求每次修补至少配一条可复跑检查' }
+  }
   const id = 'patch-' + hash(target + Date.now())
   const snap = snapshot({ kind: 'code', files: [target], label: label || 'patch', meta: { patch: id, checks } })
   const dir = join(SANDBOX, id)
@@ -38,6 +43,7 @@ export function startPatch({ file, content, label = '', checks = [] } = {}) {
   if (!syntax.ok) {
     rmSync(dir, { recursive: true, force: true })
     appendRepair({ at: new Date().toISOString(), id, stage: 'shadow-syntax', ok: false, error: syntax.error, shadow })
+    recordAdjudication({ kind: 'code-patch', subject: `${id}:${basename(target)}`, verdict: 'reject', reason: 'shadow-syntax', gates: [{ id: 'P3', pass: false, note: '影子语法检查失败' }] })
     return { ok: false, stage: 'shadow-syntax', error: syntax.error, id, snapshotId: snap.id }
   }
   let checkResult = { total: 0, passed: 0, failed: 0, results: [] }
@@ -47,11 +53,17 @@ export function startPatch({ file, content, label = '', checks = [] } = {}) {
   }
   if (checkResult.failed > 0) {
     appendRepair({ at: new Date().toISOString(), id, stage: 'checks-failed', ok: false, snapshotId: snap.id, checkResult })
+    recordAdjudication({ kind: 'code-patch', subject: `${id}:${basename(target)}`, verdict: 'reject', reason: 'checks-failed', gates: [{ id: 'P4', pass: false, note: `检查失败 ${checkResult.failed}/${checkResult.total}` }] })
     return { ok: false, stage: 'checks-failed', checkResult, id, snapshotId: snap.id }
   }
   copyFileSync(shadow, target)
   writePendingRestart({ patchId: id, snapshotId: snap.id, file: target, label, checks, at: new Date().toISOString() })
   appendRepair({ at: new Date().toISOString(), id, stage: 'written-pending-restart', ok: true, snapshotId: snap.id, file: target, checks, checkResult })
+  recordAdjudication({ kind: 'code-patch', subject: `${id}:${basename(target)}`, verdict: 'approve', reason: 'shadow-checks-passed', gates: [
+    { id: 'P1', pass: true, note: '非判据门限单源' }, { id: 'P2', pass: true, note: `checks=${checks.join(',')}` },
+    { id: 'P3', pass: true, note: '影子语法通过' }, { id: 'P4', pass: true, note: `全部检查通过 ${checkResult.passed}/${checkResult.total}` },
+    { id: 'P5', pass: true, note: `快照回滚点 ${snap.id}` },
+  ] })
   return { ok: true, stage: 'written-pending-restart', id, snapshotId: snap.id, file: target, pendingRestart: true }
 }
 

@@ -2,6 +2,27 @@
 
 版本号规则见 `VERSIONING.md`（n.n.n；主版本=重大更新，次版本=一般功能/行为改进，修订号=极小更新；低位归零、多层取最高；`package.json` / 本文件顶部 / git tag `vX.Y.Z` 三处一致）。
 
+## 未发布 — 2027-01-02（多源交叉口径统一）
+
+- `domains/hub/hub-metrics.mjs`：`liveInjection()` 增加全量索引读数 `indexBytes` / `activeRows`，与 `memory-lint` 的 `indexBytesTotal` / `counts.memories` 同口径；`bytes` 仍是预算内注入字节，不再被用于跨源比较。
+- `multi-source.mjs`：两套独立测量统一比「活跃索引条目数 + 全量 MEMORY.md 字节数」，并对实时会话并发写入做一次重采；修复索引超预算时 `live.bytes ≤ 16384` 与 `lint.indexBytes > 16384` 必然单侧分歧、被误判为自迭代自身 blocking 的问题。
+- 测试新增「注入超预算但全量索引两侧一致不判分歧」回归；全量 136/136，不变量全过，closeout `ok=true, blocking=0`。
+
+## 未发布 — 2027-01-01（审计修复：少把噪声当规则）
+
+- `habits.mjs`：习惯提取只收明确否定/禁止指令；问句（`吗/是否/怎么/为什么` 等）与抱怨不再升级为长期习惯；隐式信号同标准；不再用裸「别」（避免命中「特别/分别」）；只在具体场景入库；同批重复去重。`habitCase` 改为直接用习惯原文当验证输入，`verifyHabits` 校验原文是指令且命中登记场景，不再用通用模板自证。
+- `inspect.mjs`：全局轨迹基线与任务场景基线的统计偏离只进报告（`anomalies`/`taskAnomalies`），不再 `candidates.push` → 不再自动入强制待办。此前 slowestMs×2、retries 均已裁决为合法工作负载变化，steps 是第 4 次同形误报。
+- `host/index.js`：更新隐式习惯注释；`extractHabits` 内统一把关。
+- 测试：新增 4 条审计回归（v42 2 条、v41c 1 条、v41b 强化 1 条），全量 132/132。
+
+### 修改裁定 adj-v1（2027-01-01，用户授权「目标归用户，裁定由助手制定与编纂」）
+
+- 新增 `adjudication.mjs`：裁定章程 `ADJUDICATION_CHARTER`、纯函数 `adjudicateHabit()`、append-only 台账 `adjudications.jsonl`；`node adjudication.mjs charter|list` 可查。
+- `habits.mjs`：`syncHabits/registerHabits` 不再直接激活。明确指令须含持久性措辞（以后/每次/一律…）或已有≥1次 candidate 复现（两次独立反馈）才 `active`；普通单次反馈只存 `candidate`、不进注入；非指令 `rejected`。active 习惯带 30 天 `expiresAt`，过期退出注入。
+- `preferences.mjs`：`syncFromCorrections/syncFromUserText` 自动抽取只写 `candidate` 台账，不参与注入；8 条人工维护的 `STATIC_PREFERENCES` 保持 active 且不被候选覆盖降级。
+- `repair.mjs`：`startPatch` 成功/失败均写裁定台账（P1–P5 门：非禁改目标、有检查、影子语法、检查通过、有快照）；`self-heal.approveCandidates()` 批准/拒绝规则候选也写裁定台账（R1–R3）。
+- 新增 `test/adjudication.test.mjs` 3 条；全量 135/135，不变量全过。
+
 ## 0.3.0 — 2026-12-31
 
 ### 新增：G7 自身自修

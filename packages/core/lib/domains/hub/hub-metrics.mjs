@@ -222,7 +222,14 @@ export function liveInjection(opts = {}) {
       lines.push(line)
     }
   }
+  // 全量索引字节（与 memory-lint 的 indexBytesTotal 同口径：含 MEMORY.md 全部行，未按预算截断）。
+  // 多源交叉必须拿「同一不变量的两套独立测量」比，不能用截断后的 bytes 去比全量 indexBytes。
   const rawBytes = lines.reduce((s, l) => s + Buffer.byteLength(l + '\n', 'utf8'), 0)
+  let allIndexBytes = 0
+  for (const dir of [join(memoryDir, '_user'), ...(opts.projectDirs ?? findProjectDirs(memoryDir))]) {
+    const idxFile = join(dir, 'MEMORY.md')
+    if (existsSync(idxFile)) allIndexBytes += Buffer.byteLength(readFileSync(idxFile, 'utf8'), 'utf8')
+  }
   const norm = (s) => s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')
   const names = lines.map((l) => norm(l.match(/^- \[[^\]]+\]\(([^)]+)\.md\)/)?.[1] ?? ''))
   let used = 0
@@ -233,7 +240,7 @@ export function liveInjection(opts = {}) {
     used += sz
     count += 1
   }
-  return { injectedCount: count, bytes: used, rawBytes, totalRows: lines.length, names }
+  return { injectedCount: count, bytes: used, rawBytes: allIndexBytes, indexBytes: allIndexBytes, activeRows: lines.length, totalRows: lines.length, names }
 }
 
 function findProjectDirs(memoryDir) {
