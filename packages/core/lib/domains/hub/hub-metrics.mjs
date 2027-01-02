@@ -402,10 +402,14 @@ export function collectLogs() {
   const starts = (lines ?? []).map((l) => /^\S+ start (\{.*\})$/.exec(l)).filter(Boolean).map((m) => JSON.parse(m[1]))
   const promptChars = starts.map((x) => x.promptChars).filter(Number.isFinite)
   const written = (lines ?? []).map((l) => /^\S+ written (\{.*\})$/.exec(l)).filter(Boolean).map((m) => JSON.parse(m[1]))
+  // 与记忆中枢同口径（2027-01-02）：写入被输入校验拒绝（名称未 kebab-case、超长等）时 written=0、
+  // 无落盘副作用，属校验按设计生效；计入错误会让一次历史校验拒绝永久报红。
+  const isBenignError = (x) => (x.written ?? 0) === 0
+    && (x.errors ?? []).every((e) => /must normalize|kebab-case|too long|invalid|not allowed|拒绝|超长/i.test(String(e)))
   return {
     startCount: starts.length,
     promptCharsLast20Median: pct(promptChars.slice(-20), 0.5),
-    writtenErrors: written.filter((x) => x.errors?.length > 0).length,
+    writtenErrors: written.filter((x) => (x.errors?.length ?? 0) > 0 && !isBenignError(x)).length,
     writtenMaxTokens: written.filter((x) => x.finishKind === 'max-tokens').length,
   }
 }

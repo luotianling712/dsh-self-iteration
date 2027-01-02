@@ -8,6 +8,13 @@ import { collectBehaviorEvents, judgeBehavior } from '../packages/core/lib/behav
 import { runRuntimeProbes } from '../packages/core/lib/runtime-probes.mjs'
 import { replayAudit } from '../packages/core/lib/replay.mjs'
 import { recoveryAudit, resume } from '../packages/core/lib/recovery.mjs'
+import { LIMITS } from '../packages/core/lib/domains/hub/hub-limits.mjs'
+
+// 门限单源（2027-01-02）：测试不得硬编码 130/16384 这类数字，否则调门限时会误红——
+// 断言只表达「高于门限 / 低于门限」，具体数值一律从 LIMITS 取。
+const OVER_COUNT = LIMITS.injectedCount + 10
+const UNDER_COUNT = LIMITS.injectedCount - 10
+const OVER_BYTES = LIMITS.indexBytes + 1729
 
 test('分级报告把 blocking / advisory / n/a 分开', () => {
   assert.equal(severityOf('anchorAudit'), 'blocking')
@@ -26,17 +33,17 @@ test('分级报告把 blocking / advisory / n/a 分开', () => {
 })
 
 test('多源交叉：单侧红入疑似误判，双侧红才 blocking', () => {
-  const a = crossCheck({ live: { injectedCount: 120, activeRows: 120, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  const a = crossCheck({ live: { injectedCount: UNDER_COUNT, activeRows: UNDER_COUNT, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: UNDER_COUNT, indexBytes: 9000 } })
   assert.equal(a.ok, true)
-  const b = crossCheck({ live: { injectedCount: 140, activeRows: 140, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: 120, indexBytes: 9000 } })
+  const b = crossCheck({ live: { injectedCount: OVER_COUNT, activeRows: OVER_COUNT, bytes: 9000, indexBytes: 9000 }, lint: { activeMemories: UNDER_COUNT, indexBytes: 9000 } })
   assert.equal(b.ok, false)
   assert.equal(b.checks[0].agreement, 'disagreement')
 })
 
 test('多源交叉：注入超预算但全量索引两侧一致，不判单侧分歧', () => {
   const r = crossCheck({
-    live: { injectedCount: 120, activeRows: 140, bytes: 16384, indexBytes: 18113 },
-    lint: { activeMemories: 140, indexBytes: 18113 },
+    live: { injectedCount: UNDER_COUNT, activeRows: OVER_COUNT, bytes: OVER_BYTES, indexBytes: OVER_BYTES },
+    lint: { activeMemories: OVER_COUNT, indexBytes: OVER_BYTES },
   })
   assert.equal(r.ok, true) // 两侧都越限 → both-red，非单侧疑似误判
   assert.equal(r.checks[0].agreement, 'both-red')

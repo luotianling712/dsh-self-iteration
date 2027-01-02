@@ -10,7 +10,12 @@ export const LIMITS = Object.freeze({
   indexBytes: 16384,
   indexBytesDelta: 1200,
   rolling3BytesDelta: 1800,
-  injectedCount: 130,
+  // 注入条数（2027-01-02 明确目标后由 130 调至 160）：它是**软上限**——超出部分按行序装不进索引行，
+  // 条目本身仍在磁盘、memory_search 可检索，不丢数据；真正的硬门是索引字节（净预算内零截断）与
+  // 记忆层重复对。137 条记忆 × 平均约 94 B ≈ 12896 B，字节门在约 148 条时才先触发，条数门设 160
+  // 是为了不让两个门互相打架（此前 130 与字节门同时贴线，任何新增都同时触发两条红）。
+  // 仍保留 15% 余量口径：160×0.85=136，当前 129 条有余量。
+  injectedCount: 160,
   injectedCountDelta: 4,
   warnings: 5,
   highSimilar: 15,
