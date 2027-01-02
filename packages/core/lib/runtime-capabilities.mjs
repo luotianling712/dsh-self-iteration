@@ -7,6 +7,24 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { WORKSPACE } from './domains/hub/hub-metrics.mjs'
 
+/** 找记忆中枢的体检入口：先看源码工作区，再看 DSH profile 的安装副本。
+ * 找到即说明「记忆中枢这个插件在」，找不到就是没装——不猜、不自己补算。 */
+function findHubHealthCli({ dshHome, workspace }) {
+  const candidates = []
+  if (workspace) candidates.push(join(workspace, 'projects', 'dsh-memory-hub', 'tools', 'hub-health.mjs'))
+  try {
+    const profRoot = join(dshHome, 'profiles')
+    if (existsSync(profRoot)) {
+      for (const d of readdirSync(profRoot, { withFileTypes: true })) {
+        if (!d.isDirectory()) continue
+        candidates.push(join(profRoot, d.name, 'node_modules', 'dsh-memory-hub-local', 'tools', 'hub-health.mjs'))
+      }
+    }
+  } catch {}
+  for (const p of candidates) if (existsSync(p)) return p
+  return null
+}
+
 export function detectCapabilities(opts = {}) {
   const home = opts.home || homedir()
   const memoryDir = opts.memoryDir || join(home, '.dsh', 'memory')
@@ -32,6 +50,10 @@ export function detectCapabilities(opts = {}) {
   const handoffHost = existsSync(join(workspace, 'projects', 'dsh-memory-hub', 'packages', 'auto-handoff', 'lib', 'auto-handoff-host.js'))
   const weeklySkill = existsSync(join(actualSkills, 'memory-hub-release', 'SKILL.md'))
 
+  // 记忆体检的实现归记忆中枢自己（2027-01-02 边界整理）：自迭代只探测它的 CLI 是否存在，
+  // 存在就读结果，不存在就把记忆域标 n/a —— 绝不自己再算一份。
+  const hubHealthCli = opts.hubHealthCli || findHubHealthCli({ dshHome, workspace })
+
   // 记忆中枢产出：索引 + 审计 + 自动写入日志；三者具备才算「完整记忆体在跑」。
   const memoryHubData = memoryIndex && auditLog && autoWriteLog
   const workspaceBaseline = notes && baselineDir
@@ -50,9 +72,11 @@ export function detectCapabilities(opts = {}) {
     handoffHost,
     hostSchedule,
     weeklySkill,
+    hubHealthCli,
     // 检查项分组 → 需要的能力
     groups: {
-      memoryLint: memoryHubData,
+      // 体检要有「记忆数据」+「记忆中枢的体检入口」两者；只装自迭代时后者不存在 → n/a
+      memoryLint: memoryHubData && !!hubHealthCli,
       triage: autoWriteLog,
       baselineGuard: memoryHubData && workspaceBaseline,
       weeklySkill: weeklySkill,

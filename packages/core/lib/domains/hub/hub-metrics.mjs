@@ -87,7 +87,28 @@ const toolImpl = (name) => {
   return wrapper
 }
 export const TRIAGE = toolImpl('plugin-issue-triage.mjs')
-export const LINT = toolImpl('memory-lint.mjs')
+
+/** 记忆体检入口归记忆中枢（2027-01-02 边界整理）：自迭代不再自带实现，
+ * 只探测对方 CLI 是否在。探测不到就返回 null —— 由调用方按「无数据」处理。 */
+export function findHubHealthCli() {
+  const candidates = [
+    join(WORKSPACE, 'projects', 'dsh-memory-hub', 'tools', 'hub-health.mjs'),
+  ]
+  try {
+    const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+    const profRoot = join(dshHome, 'profiles')
+    if (existsSync(profRoot)) {
+      for (const d of readdirSync(profRoot, { withFileTypes: true })) {
+        if (!d.isDirectory()) continue
+        candidates.push(join(profRoot, d.name, 'node_modules', 'dsh-memory-hub-local', 'tools', 'hub-health.mjs'))
+      }
+    }
+  } catch {}
+  for (const p of candidates) if (existsSync(p)) return p
+  return null
+}
+
+export const LINT = findHubHealthCli()
 export const SELF_CHECK = join(LIBROOT, 'proactive-self-check.mjs')
 export const CLOSEOUT = join(LIBROOT, 'closeout.mjs')
 
@@ -157,6 +178,8 @@ export function readJsonl(path) {
 }
 
 export function runLint() {
+  // 记忆中枢不在（独立安装自迭代）→ 没有数据，交给调用方按「无数据」处理，绝不自己补算。
+  if (!LINT) return { indexBytes: null, indexChars: null, lintErrors: null, lintWarnings: null, activeMemories: null, highSimilar: null, rawTail: '' }
   let out = ''
   let errOut = ''
   try {

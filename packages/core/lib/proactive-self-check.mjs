@@ -44,6 +44,13 @@ const run = (file, args = [], cwd = W) => {
   const r = spawnSync(process.execPath, [impl, ...args], { cwd, encoding: 'utf8' })
   return (r.stdout ?? '') + (r.stderr ?? '')
 }
+
+/** 跑一个绝对路径的外部脚本（记忆中枢的体检入口用）：跨插件调用只走 CLI，不 import 对方代码。 */
+const runAbs = (impl, args = [], cwd = W) => {
+  if (!impl || !existsSync(impl)) return ''
+  const r = spawnSync(process.execPath, [impl, ...args], { cwd, encoding: 'utf8' })
+  return (r.stdout ?? '') + (r.stderr ?? '')
+}
 const issues = []
 const checks = []
 const caps = detectCapabilities({ workspace: W })
@@ -80,9 +87,10 @@ function checkIf(group, name, ok, detail, owner) {
 }
 
 // 1. 记忆/笔记/skill 体检
-// memory-lint 单次约 1.6 秒，机检里被 snapshot(2 次)、failure-pattern-probes、crossCheck 重复调用。
-// 这里只采集一次（--json 拿结构化结果），并把结果写缓存供后续消费点用 --lint-cache 复用。
-const lintJsonText = caps.groups.memoryLint ? run('memory-lint.mjs', ['--json']) : ''
+// 体检实现归记忆中枢（2027-01-02 边界整理）：这里只调用对方的 hub-health CLI 并读结果，
+// 不再自己算一份 —— 否则两个插件各有一套算法，结论会打架，且只装记忆中枢时质量门失守。
+// 单次约 1.6 秒，机检里被多处消费；只采集一次并写缓存供后续复用。
+const lintJsonText = caps.groups.memoryLint ? runAbs(caps.hubHealthCli, ['--json']) : ''
 let lintJson = null
 try { if (lintJsonText) lintJson = JSON.parse(lintJsonText.slice(lintJsonText.indexOf('{'))) } catch {}
 const lintErrors = lintJson ? (lintJson.errors?.length ?? 0) : -1
