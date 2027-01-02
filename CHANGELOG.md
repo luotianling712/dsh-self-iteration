@@ -2,7 +2,19 @@
 
 版本号规则见 `VERSIONING.md`（n.n.n；主版本=重大更新，次版本=一般功能/行为改进，修订号=极小更新；低位归零、多层取最高；`package.json` / 本文件顶部 / git tag `vX.Y.Z` 三处一致）。
 
-## 未发布 — 2027-01-02（多源交叉口径统一）
+## 0.4.0 — 2027-01-02
+
+### 注入读数与门限口径（行为改进）
+
+- 新增 `realInjection()`（复刻宿主 `renderMemoryIndexDetail`：净预算 `maxBytes - 1747`、只取当前 cwd 的 project 桶、pinned 与 header 先装填、两层 60/40 配额 + 回流）与 `projectSlugFor()`；`failure-pattern-probes`、`proactive-self-check` 的 `injectedCount` / `indexBytes` 一律改真实装填口径，`liveInjection()` 只保留给多源全量交叉。
+- `domains/hub/hub-limits.mjs`：`injectedCount` 由 130 调至 160，并在注释里明确它是软上限——超出只是索引行装不进上下文，条目自身仍在磁盘、`memory_search` 可检索；真正的硬门是索引字节与记忆层重复对。130 时条数门与字节门同时贴线，任何新增会同时触发两条红。
+- `domains/hub/hub-metrics.mjs`：`writtenErrors` 不再把「写入被输入校验拒绝且 `written=0`」计为错误（名称未 kebab-case、超长等属校验按设计生效，无落盘副作用）。
+- `packages/host/index.js`：`turn/end` 认领不再只在成功时写日志——无论是否认领到都写 `assign` 行（带认领前 `pool` 快照），异常写 `assign-error`，不再静默吞掉。
+- 待办层：任务必须有 `assignee`，`pendingTasks({sessionId})` 只返回归属本会话的任务，无主池不广播；`turn/end` 用 `claimInbox` 乐观 CAS 认领，`session/disposed` 与 30 分钟超时回收。
+- 分诊口径：`TIMEOUT` 归上游错误码，紧随其后的 `empty-output` 按伴生降级；写入被输入校验拒绝的条目不再计入插件缺陷。
+- 文档：`docs/` 两个文件去掉 UTF-8 BOM。
+
+### 多源交叉口径统一
 
 - `domains/hub/hub-metrics.mjs`：`liveInjection()` 增加全量索引读数 `indexBytes` / `activeRows`，与 `memory-lint` 的 `indexBytesTotal` / `counts.memories` 同口径；`bytes` 仍是预算内注入字节，不再被用于跨源比较。
 - `multi-source.mjs`：两套独立测量统一比「活跃索引条目数 + 全量 MEMORY.md 字节数」，并对实时会话并发写入做一次重采；修复索引超预算时 `live.bytes ≤ 16384` 与 `lint.indexBytes > 16384` 必然单侧分歧、被误判为自迭代自身 blocking 的问题。
