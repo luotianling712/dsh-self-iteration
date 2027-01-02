@@ -9,7 +9,30 @@ import { DATA_DIR } from './data-dir.mjs'
 export const TASKS = join(DATA_DIR, 'tasks.jsonl')
 const STOPLINE_COUNT = 3
 const STOPLINE_MS = 24 * 3600000
+// 认领租约：同一任务在同一 TTL 内只能被一个会话执行，避免并发会话重复跑同一条待办。
+const CLAIM_TTL_MS = 2 * 60000
+// 同进程租约：自动交接会在同一个宿主进程里开新会话，旧会话认领的任务只该挡一个很短的窗口，
+// 否则交接后新会话看不到、也不去领，任务就白等（这正是「租约内交接」的失效点）。
+const SAME_PROCESS_TTL_MS = 30 * 1000
+// 名下属主会话久未活动（关闭/交接未上报）时，任务可被其他会话回收，避免卡在死会话名下。
+const STALE_ASSIGN_MS = 30 * 60000
 const OPEN = new Set(['pending', 'running'])
+
+/**
+ * 认领是否仍在拦截本次查询。
+ * 自己认领的不拦；同进程其他会话（交接产生的新会话）只挡 SAME_PROCESS_TTL_MS；
+ * 跨进程（另一个 DSH 实例）按 CLAIM_TTL_MS 挡。
+ */
+function claimBlocks(t, { sessionId = null, pid = null, now = Date.now() } = {}) {
+  if (!t.claimedBy || !sessionId || t.claimedBy === sessionId) return false
+  const sameProcess = pid != null && t.claimedPid != null && Number(t.claimedPid) === Number(pid)
+  const ttl = sameProcess ? SAME_PROCESS_TTL_MS : CLAIM_TTL_MS
+  const age = now - (t.claimAt ?? 0)
+  // 时钟回拨/记录时间在未来（age<0）不能把任务永久锁死：一律按过期处理放行。
+  // 故障矩阵 2027-01-02 实测：claimAt 在未来时任务既不可见也不可接管，等于永久卡住。
+  if (age < 0) return false
+  return age < ttl
+}
 
 const rows = () => {
   if (!existsSync(TASKS)) return []
@@ -28,8 +51,53 @@ export function latestTasks() {
   return [...byId.values()]
 }
 
-export function pendingTasks({ limit = 10 } = {}) {
-  return latestTasks().filter((t) => OPEN.has(t.status)).slice(-limit)
+/**
+ * 待办层：带 sessionId 时只返回「归属本会话」的任务。
+ * 无主池里的任务不广播给会话，由会话在 turn/end 时自己认领（claimInbox）——
+ * 这是「每个会话只认领属于自己的任务」的结构性隔离，不再靠可见性+抢占补救。
+ * 不带 sessionId（巡检子进程/CLI）仍看全量，供巡检与人工排查。
+ */
+export function pendingTasks({ limit = 10, sessionId = null } = {}) {
+  return latestTasks()
+    .filter((t) => OPEN.has(t.status))
+    .filter((t) => !sessionId || t.assignee === sessionId)
+    .slice(-limit)
+}
+
+/**
+ * 会话自己认领待办：把无主池（或名下属主会话久未活动）的任务移入本会话层。
+ * 乐观 CAS：追加后回读最新行，只有归属确实写成本会话才算认领成功，避免两会话同时认领。
+ */
+export function claimInbox({ sessionId = null, pid = null, limit = 2, maxStaleMs = STALE_ASSIGN_MS } = {}) {
+  if (!sessionId) return []
+  const now = Date.now()
+  const pool = latestTasks().filter((t) => {
+    if (!OPEN.has(t.status)) return false
+    if (t.assignee === sessionId) return false
+    if (!t.assignee) return true
+    const age = now - (t.assignedAt ?? t.at ?? 0)
+    // 时钟回拨/记录时间在未来（age<0）不能把任务永久锁在死会话名下：按已过期处理，允许回收。
+    if (age < 0) return true
+    return age > maxStaleMs
+  })
+  const claimed = []
+  for (const t of pool.slice(0, limit)) {
+    append({ ...t, at: now, assignee: sessionId, assignedAt: now, assignedPid: pid })
+    const latest = latestTasks().find((x) => x.id === t.id)
+    if (latest && latest.assignee === sessionId) claimed.push(t.id)
+  }
+  return claimed
+}
+
+/** 会话结束/交接：把该会话名下未完成的任务退回无主池，交给下一个活跃会话认领。 */
+export function releaseSession(sessionId = null) {
+  if (!sessionId) return 0
+  let n = 0
+  for (const t of latestTasks().filter((x) => OPEN.has(x.status) && x.assignee === sessionId)) {
+    append({ ...t, at: Date.now(), assignee: null, assignedAt: 0 })
+    n += 1
+  }
+  return n
 }
 
 function recentFailures(id, now) {
@@ -52,7 +120,7 @@ function hintOf(c) {
 }
 
 /** 入队。返回 {id} 或 {skipped}。 */
-export function enqueue({ id, kind = 'runtime', severity = 'medium', title = '', evidence = '', action = null, hint = null, checks = [], file = null } = {}) {
+export function enqueue({ id, kind = 'runtime', severity = 'medium', title = '', evidence = '', action = null, hint = null, checks = [], file = null, assignee = (process.env.DSH_SELF_ITERATION_ASSIGNEE || null) } = {}) {
   const tid = String(id)
   const now = Date.now()
   const latest = latestTasks().find((t) => t.id === tid)
@@ -68,18 +136,21 @@ export function enqueue({ id, kind = 'runtime', severity = 'medium', title = '',
   const row = {
     id: tid, at: now, kind, severity, title: String(title).slice(0, 300), evidence: String(evidence).slice(0, 500),
     action, hint, checks, file, status: 'pending', attempts: 0, detail: '',
+    // 归属会话：巡检子进程由宿主传 DSH_SELF_ITERATION_ASSIGNEE；没有归属就落在无主池，
+    // 由会话在处理完自己那一轮（turn/end）时主动认领（claimInbox），不跨会话广播。
+    assignee: assignee || null, assignedAt: assignee ? now : 0,
   }
   append(row)
   return { id: tid }
 }
 
 /** 候选批量入队：只收 agent 才能处理、且不低危的项。 */
-export function enqueueCandidates(candidates = []) {
+export function enqueueCandidates(candidates = [], { assignee = (process.env.DSH_SELF_ITERATION_ASSIGNEE || null) } = {}) {
   const queued = []
   for (const c of candidates) {
     if (c.autoFixable || !c.needsConfirm && !['high', 'medium'].includes(c.severity) && c.kind !== 'invariant' && c.kind !== 'delivery') continue
     if (c.severity === 'low' || c.severity === 'advisory') continue
-    const r = enqueue({ id: c.id, kind: c.kind, severity: c.severity, title: c.title, evidence: c.evidence, action: actionOf(c), hint: hintOf(c), checks: c.checks ?? [] })
+    const r = enqueue({ id: c.id, kind: c.kind, severity: c.severity, title: c.title, evidence: c.evidence, action: actionOf(c), hint: hintOf(c), checks: c.checks ?? [], assignee })
     if (r.id && !r.skipped) queued.push(r.id)
   }
   return queued
@@ -91,24 +162,53 @@ export function taskSignature(title = '') {
 }
 
 /** 队列里的待重载任务（apply-marker 与磁盘不一致时由巡检写入）。 */
-export function enqueueReload({ from, to } = {}) {
+export function enqueueReload({ from, to, assignee = (process.env.DSH_SELF_ITERATION_ASSIGNEE || null) } = {}) {
   return enqueue({
     id: 'host-fingerprint', kind: 'runtime', severity: 'high',
     title: `宿主内存代码落后磁盘（${from ?? '?'} ≠ ${to ?? '?'}）`, evidence: 'apply-marker.json',
-    action: 'reload', hint: hintOf({ id: 'host-fingerprint' }),
+    action: 'reload', hint: hintOf({ id: 'host-fingerprint' }), assignee,
   })
 }
 
-export function markRunning(id, detail = '') {
+export function markRunning(id, arg = '') {
+  const opts = typeof arg === 'string' ? { detail: arg } : (arg || {})
+  const sessionId = opts.sessionId ?? null
+  const pid = opts.pid ?? null
   const t = latestTasks().find((x) => x.id === id)
   if (!t) return { ok: false, error: 'unknown-task' }
-  append({ ...t, at: Date.now(), status: 'running', attempts: (t.attempts ?? 0) + 1, detail: String(detail).slice(0, 300) })
+  const now = Date.now()
+  // 层外任务拒绝领取：必须先由 claimInbox 把任务移入本会话层，才能 running。
+  if (sessionId && t.assignee && t.assignee !== sessionId) {
+    return { ok: false, error: 'not-assigned-to-you', assignee: t.assignee }
+  }
+  // 层内二次抢占：同一会话并发（多步/多 agent）时仍挡 TTL 内的重复执行。
+  if (t.status === 'running' && claimBlocks(t, { sessionId, pid, now })) {
+    return { ok: false, error: 'claimed-by-other', claimedBy: t.claimedBy }
+  }
+  append({
+    ...t, at: now, status: 'running', attempts: (t.attempts ?? 0) + 1,
+    // 直接 running 而未先 claimInbox 时，也把归属落到本会话，保证层内一致。
+    assignee: sessionId ?? t.assignee ?? null,
+    assignedAt: (t.assignee === sessionId ? (t.assignedAt ?? now) : (sessionId ? now : (t.assignedAt ?? 0))),
+    claimedBy: sessionId ?? t.claimedBy ?? null, claimAt: now,
+    claimedPid: pid ?? t.claimedPid ?? null,
+    detail: String(opts.detail ?? '').slice(0, 300),
+  })
   return { ok: true, task: t }
 }
 
-export function markDone(id, { verified = true, detail = '', adjudicated = false } = {}) {
+export function markDone(id, { verified = true, detail = '', adjudicated = false, sessionId = null, pid = null, force = false } = {}) {
   const t = latestTasks().find((x) => x.id === id)
   if (!t) return { ok: false, error: 'unknown-task' }
+  // 层外写回同样拒绝：只有归属本会话（或 CLI/子进程不带 sessionId）才能写回。
+  if (!force && sessionId && t.assignee && t.assignee !== sessionId) {
+    return { ok: false, error: 'not-assigned-to-you', assignee: t.assignee }
+  }
+  // 写回也要认归属：抢占只拦领取、不拦写回时，别的会话能把别人正在跑的任务直接置 done
+  // （2027-01-02 实测：本会话覆盖了 session-8b25a9d5 的 running）。CLI/子进程不带 sessionId，不受影响。
+  if (!force && sessionId && claimBlocks(t, { sessionId, pid })) {
+    return { ok: false, error: 'claimed-by-other', claimedBy: t.claimedBy }
+  }
   const row = { ...t, at: Date.now(), status: verified ? 'done' : 'failed', detail: String(detail).slice(0, 500) }
   if (adjudicated && verified) {
     row.adjudicated = true
@@ -124,16 +224,18 @@ export function adjudicate(id, { detail = '' } = {}) {
   return markDone(id, { verified: true, detail, adjudicated: true })
 }
 
-export function markFailed(id, { error = '' } = {}) {
-  return markDone(id, { verified: false, detail: error })
+export function markFailed(id, { error = '', sessionId = null, pid = null } = {}) {
+  return markDone(id, { verified: false, detail: error, sessionId, pid })
 }
 
 /** 注入用文本：只告诉 agent 队列里有什么、怎么收尾，不对用户广播过程。 */
-export function tasksText({ limit = 6 } = {}) {
-  const open = pendingTasks({ limit })
+export function tasksText({ limit = 6, sessionId = null, pid = null } = {}) {
+  const open = pendingTasks({ limit, sessionId, pid })
   if (!open.length) return ''
   const items = open.map((t) => `- ${t.id}｜${t.action}｜${t.title}`).join('\n')
-  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先逐条执行再继续本任务。\n${items}\n执行约定：用 tasks.mjs running <id> 领取；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；裁决不追写 adjudicate <id>（同形状不再回灌）；全程只报结果，不逐步汇报。`
+  // 措辞边界（2027-01-02）：待办层结构下，无主任务不广播；会话在结束自己那一轮时认领，
+  // 因此这里只列「归属本会话」的任务，且不写「先逐条执行再继续本任务」这类硬打断。
+  return `【自迭代待办】${open.length} 条待执行（不需要询问用户，用户零干涉）：先完成当前用户任务，空闲时再处理。\n${items}\n执行约定：用 tasks.mjs running <id> 领取（任务须已归属本会话；无主任务由本会话在轮结束时认领）；修代码走 repair.mjs startPatch（影子+检查+回滚点）；重载直接执行 hint 里的 plugin_manager 命令并核 apply-marker；完成/失败都写回 tasks.mjs done/failed <id>；裁决不追写 adjudicate <id>（同形状不再回灌）；全程只报结果，不逐步汇报。`
 }
 
 /** 清理：done/failed 超过 7 天、且保留最近 200 条。 */
@@ -149,8 +251,8 @@ if (process.argv[1]?.endsWith('tasks.mjs')) {
   const cmd = process.argv[2] || 'list'
   const arg = process.argv[3]
   if (cmd === 'list') console.log(JSON.stringify({ pending: pendingTasks({ limit: 50 }), latest: latestTasks().slice(-10) }, null, 2))
-  else if (cmd === 'text') console.log(tasksText())
-  else if (cmd === 'running') console.log(JSON.stringify(markRunning(arg)))
+  else if (cmd === 'text') console.log(tasksText({ sessionId: process.env.DSH_SESSION_ID ?? null, pid: process.pid }))
+  else if (cmd === 'running') console.log(JSON.stringify(markRunning(arg, { sessionId: process.env.DSH_SESSION_ID ?? null, pid: process.pid })))
   else if (cmd === 'done') console.log(JSON.stringify(markDone(arg, { verified: true, detail: process.argv[4] ?? '' })))
   else if (cmd === 'adjudicate') console.log(JSON.stringify(adjudicate(arg, { detail: process.argv[4] ?? '' })))
   else if (cmd === 'failed') console.log(JSON.stringify(markFailed(arg, { error: process.argv[4] ?? '' })))

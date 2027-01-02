@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // 失败模式分类学可执行清单（S-022）：七类失败模式，每类一个通用探测器。
 // 探测器回答的是「这类失败在当前状态下是否已发生 / 是否在逼近」，而不是复述某个历史实例（S-016 那句）。
 // 用法：
@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { LIMITS, LIMIT_KIND, ZERO_MARGIN_RATIO } from './domains/hub/hub-limits.mjs'
-import { AUDIT, CORE_LIB, HANDOFF_SRC, HUB_BASELINE_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, runLint, runTriage } from './domains/hub/hub-metrics.mjs'
+import { AUDIT, CORE_LIB, HANDOFF_SRC, HUB_BASELINE_SRC, MEMDIR, TOOLS_DIR, WORKSPACE, collectLogs, liveInjection, readJsonl, realInjection, runLint, runTriage } from './domains/hub/hub-metrics.mjs'
 import { inputSpace } from './domains/dsh/schedule-space.mjs'
 
 const HOME = homedir()
@@ -76,12 +76,18 @@ function probeZeroMargin(ctx = {}) {
   const logs = ctx.logs ?? (offline ? {} : collectLogs())
   const triage = ctx.triage ?? (offline ? {} : runTriage())
   const live = ctx.live ?? (offline ? {} : liveInjection())
+  // 注入条数只认真实装填算法（2027-01-02）：liveInjection 把全部 project 桶累加、单池顺序装填，
+  // 实测读 182 而宿主真实注入 155（虚高 27 条）。realInjection 复现 renderMemoryIndexDetail 的
+  // 净预算 + pinned 优先 + 60/40 两层配额，与审计日志的 injected 名单同口径。
+  const real = ctx.real ?? (offline ? {} : realInjection({ cwd: ctx.cwd ?? WORKSPACE }))
   // 阈值敏感性：容许注入另一组上限（一半/两倍），验证余量判据随门限变化仍是单调的。
   const limits = ctx.limits ?? LIMITS
   const measured = ctx.measure ?? {
-    indexBytes: lint.indexBytes,
-    // 注入条目一律取当前真实索引；审计快照是会话级定格值，治理后不会刷新。
-    injectedCount: live.injectedCount ?? audit.at(-1)?.injected?.length ?? null,
+    // indexBytes 与 maxBytes 比，口径必须是「当前 cwd 真实注入涉及的索引全量」；
+    // lint.indexBytes 把别的 workdir 的 project 桶也累加，多工作区下必然虚高。
+    indexBytes: real.totalBytes ?? lint.indexBytes,
+    // 注入条目一律取当前真实装填结果；liveInjection 是粗模拟（见上），审计快照是会话级定格值。
+    injectedCount: real.injectedCount ?? live.injectedCount ?? audit.at(-1)?.injected?.length ?? null,
     warnings: lint.lintWarnings,
     highSimilar: lint.highSimilar,
     promptChars: logs.promptCharsLast20Median,

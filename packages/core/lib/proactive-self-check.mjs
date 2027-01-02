@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // 主动自查自修：把每轮收尾该做的机检打包为一条命令，输出异常清单。
 // 用法：node tools/proactive-self-check.mjs [--json]
 // 只读用户数据；临时快照写入 logs/probe/ 并立即清理。
@@ -19,6 +19,7 @@ import { auditAnchors } from './anchor-gate.mjs'
 import { processDiscoveries } from './fuzz-to-propose.mjs'
 import { fuzzSamples, loadBaseline, scanSamples } from './baseline-discovery.mjs'
 import { CORE_LIB } from './domains/hub/hub-metrics.mjs'
+import { realInjection } from './domains/hub/hub-metrics.mjs'
 import { detectCapabilities } from './runtime-capabilities.mjs'
 import { crossCheck } from './multi-source.mjs'
 import { checkExternalFixtures } from './fixture-check.mjs'
@@ -95,7 +96,12 @@ let lintJson = null
 try { if (lintJsonText) lintJson = JSON.parse(lintJsonText.slice(lintJsonText.indexOf('{'))) } catch {}
 const lintErrors = lintJson ? (lintJson.errors?.length ?? 0) : -1
 const lintWarnings = lintJson ? (lintJson.warnings?.length ?? 0) : -1
-const indexBytes = lintJson ? (lintJson.indexBytesTotal ?? -1) : -1
+// indexBytes 判的是「宿主注入预算」，口径必须是当前 cwd 真实注入涉及的索引全量
+// （user 全套 + 本工作区 project 桶）。hub-health 的 indexBytesTotal 把别的 cwd 的 project 桶也累加，
+// 多工作区用户必然虚高：本机实测 3 个桶合计 19608，当前工作区真实口径 18846（差 762）。
+// lintShared 仍保留 lint 原值——multi-source 要用「全量 vs 全量」同量纲交叉，别混。
+const realInj = caps.groups.memoryLint ? realInjection({ cwd: W }) : null
+const indexBytes = realInj ? realInj.totalBytes : (lintJson ? (lintJson.indexBytesTotal ?? -1) : -1)
 // 用完整对数，不用展示条数：文本只渲染前 12 条，拿它判门限（15）等于永不生效。
 const highSimilar = lintJson ? (lintJson.duplicatePairTotal ?? lintJson.duplicatePairs?.length ?? 0) : 0
 // 供子进程复用的 lint 形状（与 hub-metrics.runLint 返回值同构）

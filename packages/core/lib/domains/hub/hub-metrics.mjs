@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, parse, resolve } from 'node:path'
+import { basename, dirname, join, parse, posix, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // 包所在仓库根 = packages/core/lib/../.. = <repo>；工作区根 = 仓库根/../..（仅当仓库位于 <workspace>/projects/<repo> 时）。
@@ -264,6 +264,120 @@ export function liveInjection(opts = {}) {
     count += 1
   }
   return { injectedCount: count, bytes: used, rawBytes: allIndexBytes, indexBytes: allIndexBytes, activeRows: lines.length, totalRows: lines.length, names }
+}
+
+// ── 真实注入读数（2027-01-02）───────────────────────────────────────────────
+// liveInjection 自称「与宿主 renderMemoryIndexDetail 同口径」，实测并非：它把**全部** project 桶累加、
+// 用单一预算按行序装填、不看 pinned。真实算法（安装副本 auto-memory-host.js 的 prompt.ts 分支）是：
+// 只取当前 cwd 那一个 project 桶；净预算 = maxBytes - 写入指导文本 - 协议壳 - 96 余量；pinned(📌) 与
+// header/小节行 score=2 先装填；两层时 project 先拿 available*0.6、user 拿其余，再按 [user, project] 回流补齐。
+// 对拍真值：audit.jsonl 最后一条 injected=155 / truncated=56，本函数复现同值（2027-01-02 实测）。
+// 命名分工：liveInjection 保留原语义给 multi-source 的「全量索引 vs lint 全量」交叉用，两者别合并。
+export const INDEX_OVERHEAD_BYTES = 1747
+
+/** 会话 cwd → 记忆中枢的 project 桶目录名（照抄宿主 projectKey：末 64 位可读段 + ~p2~ + 路径哈希）。 */
+function legacyProjectDirName(cwd) {
+  let readable = ''
+  let sep = false
+  for (let i = 0; i < cwd.length; i += 1) {
+    const code = cwd.charCodeAt(i)
+    const ch = String.fromCharCode(code)
+    if (ch === '/' || ch === '\\' || ch === ':') { if (!sep) readable += '-'; sep = true }
+    else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) { readable += ch; sep = false }
+    else { readable += '~' + code.toString(16).toUpperCase().padStart(4, '0'); sep = false }
+  }
+  return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`
+}
+
+export function projectSlugFor(cwd) {
+  if (!cwd) return null
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(cwd) || (process.platform === 'win32' && cwd.startsWith('//'))
+  const p = windows
+    ? win32.normalize(cwd).replace(/^[a-z]:/i, (d) => d.toLowerCase()).replace(/\\+$/, '')
+    : (posix.normalize(cwd).replace(/\/+$/, '') || '/')
+  const head = legacyProjectDirName(p).slice(2, -2).slice(-64)
+  return `--${head}~p2~${createHash('sha256').update(`${windows ? 'windows' : 'posix'}\0${p}`).digest('hex')}--`
+}
+
+/**
+ * 宿主下一轮真正注入哪些索引行：复现 renderMemoryIndexDetail 的装填顺序，返回注入/截断名单。
+ * 只作读数与治理候选来源；判据仍是 hub-limits（indexBytes/injectedCount）。
+ */
+export function realInjection(opts = {}) {
+  const memoryDir = opts.memoryDir ?? MEMDIR
+  const cwd = opts.cwd ?? WORKSPACE
+  const maxBytes = opts.maxBytes ?? 16384
+  const netBudget = Math.max(1024, maxBytes - INDEX_OVERHEAD_BYTES)
+  const readIdx = (dir) => {
+    const f = join(dir, 'MEMORY.md')
+    return existsSync(f) ? readFileSync(f, 'utf8') : null
+  }
+  const userIdx = readIdx(join(memoryDir, '_user'))
+  const slug = projectSlugFor(cwd)
+  const projIdx = slug ? readIdx(join(memoryDir, slug)) : null
+  const sections = []
+  if (userIdx !== null) sections.push({ scope: 'user', text: '## User memories\n\n' + userIdx })
+  if (projIdx !== null) sections.push({ scope: 'project', text: '## Project memories\n\n' + projIdx })
+  if (!sections.length) {
+    return { maxBytes, netBudget, totalBytes: 0, bytes: 0, injectedCount: 0, truncatedCount: 0, injected: [], truncated: [], activeRows: 0, scopes: [] }
+  }
+  const nameOf = (line) => /^- \[.*\]\(([^)\s]+)\.md\)/.exec(line)?.[1] ?? null
+  const header = [{ text: '# Persistent memory index' }, { text: '' }]
+  const rawLines = header.map((r) => ({ ...r }))
+  for (const [i, s] of sections.entries()) {
+    for (const t of s.text.split('\n')) rawLines.push({ text: t, scope: s.scope, name: nameOf(t) })
+    if (i < sections.length - 1) rawLines.push({ text: '', scope: s.scope, name: null })
+  }
+  const lineSize = (row) => Buffer.byteLength(row.text + '\n', 'utf8')
+  const totalBytes = Buffer.byteLength(rawLines.map((r) => r.text).join('\n'), 'utf8')
+  const items = rawLines.filter((r) => r.name !== null && r.scope !== undefined)
+  let keptSet = null
+  if (totalBytes > netBudget) {
+    const twoLayer = sections.length === 2
+    const reorder = (pool) => pool
+      .map((line, i) => ({ line, i, score: line.name === null || line.text.includes(' 📌') ? 2 : 0 }))
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .map((e) => e.line)
+    const userPool = twoLayer ? rawLines.filter((r) => r.scope === 'user') : []
+    const projPool = twoLayer ? rawLines.filter((r) => r.scope === 'project') : rawLines
+    const uOrdered = reorder(userPool)
+    const pOrdered = reorder(projPool)
+    const take = (pool, cap) => {
+      const kept = []
+      let used = 0
+      for (const line of pool) {
+        const s = lineSize(line)
+        if (used + s > cap) continue
+        kept.push(line)
+        used += s
+      }
+      return { kept, size: used }
+    }
+    const keptHeader = twoLayer ? header : []
+    const headerBytes = keptHeader.reduce((sum, r) => sum + lineSize(r), 0)
+    const available = netBudget - headerBytes
+    const p = take(pOrdered, twoLayer ? Math.floor(available * 0.6) : available)
+    const u = twoLayer ? take(uOrdered, available - p.size) : { kept: [], size: 0 }
+    keptSet = new Set([...keptHeader, ...p.kept, ...u.kept])
+    let usedTotal = headerBytes + p.size + u.size
+    for (const line of [...uOrdered, ...pOrdered]) {
+      if (keptSet.has(line)) continue
+      const s = lineSize(line)
+      if (usedTotal + s > netBudget) continue
+      keptSet.add(line)
+      usedTotal += s
+    }
+  }
+  const included = (row) => keptSet === null || keptSet.has(row)
+  const injected = items.filter(included).map((r) => r.name)
+  const truncated = items.filter((r) => !included(r)).map((r) => r.name)
+  const bytes = items.filter(included).reduce((sum, r) => sum + lineSize(r), 0)
+  return {
+    maxBytes, netBudget, totalBytes, bytes,
+    injectedCount: injected.length, truncatedCount: truncated.length,
+    injected, truncated, activeRows: items.length,
+    scopes: sections.map((s) => s.scope),
+  }
 }
 
 function findProjectDirs(memoryDir) {

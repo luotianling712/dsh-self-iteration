@@ -29,6 +29,45 @@ const CLOSEOUT = join(DATA_DIR, 'closeout.jsonl')
 const CANDIDATES = join(DATA_DIR, 'rule-candidates.jsonl')
 const nowIso = () => new Date().toISOString()
 
+// BOM 检查（2027-01-02）：带 UTF-8 BOM 的 JSON 会让 JSON.parse 直接抛
+// `Unexpected token '﻿'`，整个插件加载失败（memory-hub 的 package.json 就是这样挂的）。
+// 写入方多是 PowerShell 5.1 的 `Set-Content -Encoding UTF8`（它默认加 BOM）。去 BOM 是无损的。
+const BOM_EXT = /\.(json|js|mjs|cjs|yml|yaml)$/
+function bomRoots() {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  return [
+    process.env.DSH_SELF_ITERATION_INSTALL_ROOT || join(home, 'profiles', 'desktop', 'node_modules', 'dsh-self-iteration'),
+    REPO_ROOT,
+  ].filter((r, i, a) => r && a.indexOf(r) === i)
+}
+/** 扫描目录里的 BOM 文件（深度受限，跳过依赖目录，避免拖慢巡检）。 */
+export function scanBom(root, { maxFiles = 3000, maxHits = 100 } = {}) {
+  const hits = []
+  let seen = 0
+  const walk = (dir, depth) => {
+    if (depth > 6 || hits.length >= maxHits || seen >= maxFiles) return
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      if (hits.length >= maxHits || seen >= maxFiles) return
+      const p = join(dir, e.name)
+      if (e.isDirectory()) {
+        if (e.name === 'node_modules' || e.name === 'dist' || e.name === '.git') continue
+        walk(p, depth + 1)
+        continue
+      }
+      if (!BOM_EXT.test(e.name)) continue
+      seen += 1
+      try {
+        const buf = readFileSync(p)
+        if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) hits.push(p)
+      } catch {}
+    }
+  }
+  try { walk(root, 0) } catch {}
+  return hits
+}
+
 function readCloseout() {
   try {
     const lines = readFileSync(CLOSEOUT, 'utf8').trim().split(/\r?\n/).filter(Boolean)
@@ -74,6 +113,18 @@ export function discover(opts = {}) {
   const pl = probes?.plugins ?? {}
   // 只有源与安装根都存在时才判漂移；CI 里未安装依赖时源/根可能不同步存在，不能误报。
   if (pl.src && pl.installed && ((pl.missingInstalled?.length ?? 0) + (pl.mismatched?.length ?? 0) > 0)) out.push({ id: 'install-drift', kind: 'runtime', severity: 'high', title: `安装副本与源码不一致（缺 ${pl.missingInstalled?.length ?? 0} / 不同 ${pl.mismatched?.length ?? 0}）`, evidence: `missing=${(pl.missingInstalled ?? []).join(',')} mismatched=${(pl.mismatched ?? []).join(',')}`, rootCause: '同步安装副本未完成，或宿主加载的是旧副本', autoFixable: true, fixer: 'sync-install-copy' })
+  // BOM 会让 JSON 解析直接失败、插件加载不起来（2027-01-02 memory-hub 就是这样挂的）。
+  // 去 BOM 是无损动作，所以进自动修复白名单；但命中文件里可能有别人的包，evidence 要列全。
+  try {
+    const bom = bomRoots().flatMap((r) => scanBom(r).slice(0, 50))
+    if (bom.length) out.push({
+      id: 'bom-in-files', kind: 'runtime', severity: 'high',
+      title: `${bom.length} 个文件带 UTF-8 BOM（JSON 会解析失败、插件加载不起来）`,
+      evidence: bom.slice(0, 6).join(','),
+      rootCause: '写入方用了带 BOM 的 UTF-8（PowerShell 5.1 的 Set-Content -Encoding UTF8 默认加 BOM）',
+      autoFixable: true, fixer: 'de-bom',
+    })
+  } catch {}
   // CI 红（GitHub Actions）也该被自己发现：ci-watch 写 ci-status.json，巡检据此报候选。
   // CI 属「交付/维护」邻近层，不是运行时使用场景；只记录与告警，不混入运行时自迭代候选。
   if (probes?.runtime?.ciFailing) out.push({ id: 'ci-failing', kind: 'delivery', severity: 'high', title: '远端 CI 最近一次检查未通过', evidence: 'ci-status.json', rootCause: '代码/测试在 GitHub Actions 环境失败（与本地环境差异或真实回归）', autoFixable: false, needsConfirm: '读 Actions annotation 定位失败用例并修（本地 npm test 与 CI 环境差异）' })
@@ -302,6 +353,25 @@ export const FIXERS = {
     files: [],
     apply() { mkdirSync(BACKUPS, { recursive: true }) },
     verify() { return existsSync(BACKUPS) },
+  },
+  // 去 BOM：只删文件头三个字节，内容不变；先按时间戳备份，verify 复核全量扫描为 0。
+  'de-bom': {
+    files: [],
+    apply() {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      for (const f of bomRoots().flatMap((r) => scanBom(r))) {
+        try {
+          const buf = readFileSync(f)
+          if (!(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf)) continue
+          const dst = join(BACKUPS, stamp, 'bom')
+          mkdirSync(dst, { recursive: true })
+          // 备份名必须替换 `:`：否则 Windows 会把 "F:_dsh-home_..." 当成文件 F 的 ADS。
+          copyFileSync(f, join(dst, f.replace(/[:\\/]/g, '_')))
+          writeFileSync(f, buf.subarray(3).toString('utf8'), 'utf8')
+        } catch {}
+      }
+    },
+    verify() { return bomRoots().flatMap((r) => scanBom(r)).length === 0 },
   },
   // 数据根整体丢失后的恢复：只补齐镜像里存在、目标里缺失的文件（不覆盖新写入），再按三症状复验。
   'restore-home-from-mirror': {

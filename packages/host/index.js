@@ -22,7 +22,7 @@ import { syncHabits, activeHabits } from '../core/lib/habits.mjs'
 import { evaluateDue } from '../core/lib/evaluate.mjs'
 import { tickObservations } from '../core/lib/observe.mjs'
 import { incidentText } from '../core/lib/incident.mjs'
-import { tasksText, enqueueReload } from '../core/lib/tasks.mjs'
+import { tasksText, enqueueReload, claimInbox, releaseSession, latestTasks } from '../core/lib/tasks.mjs'
 
 export const name = 'dsh-self-iteration'
 export const inject = ['systemPrompt']
@@ -43,6 +43,31 @@ const WEEKLY_REVIEW = join(HERE, '..', 'core', 'lib', 'weekly-review.mjs')
  * 带 1 时同一命令 exit 0、输出完整 JSON。所有子进程一律显式以 node 模式运行，不靠继承。
  */
 export const CHILD_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+
+// 待办层归属：最近活跃会话。巡检子进程 spawn 时把它带下去，新任务直接落进该会话的层，
+// 不再走「全局池 + 谁抢到谁做」，从结构上避免串位。
+let lastActiveSessionId = null
+const knownSessions = new Set()
+function childEnvFor(target = lastActiveSessionId) {
+  return target ? { ...CHILD_ENV, DSH_SELF_ITERATION_ASSIGNEE: String(target) } : CHILD_ENV
+}
+
+/**
+ * 回收死会话名下的待办：任务归属的会话已不在本进程已知集合里（关闭/交接未上报），
+ * 就退回无主池，交给当前活跃会话在下一轮认领。宿主刚启动、还没见过任何会话时不判定，避免误杀。
+ */
+function releaseStale() {
+  try {
+    if (!knownSessions.size) return 0
+    const dead = new Set()
+    for (const t of latestTasks()) {
+      if ((t.status === 'pending' || t.status === 'running') && t.assignee && !knownSessions.has(t.assignee)) dead.add(t.assignee)
+    }
+    let n = 0
+    for (const s of dead) n += releaseSession(s)
+    return n
+  } catch { return 0 }
+}
 
 /**
  * 解析收尾子进程输出：区分四种结局，别把「被打断」写进失败。
@@ -125,10 +150,11 @@ function countOpen(ledger) {
 }
 
 // section 的 text 回调每步都会求值，加 5 秒缓存；force 供测试使用。
-let cache = { at: 0, text: '' }
-export function statusText(force = false) {
+// 缓存必须按会话分桶：单槽缓存会把 A 会话算出的注入文本原样返回给 B 会话（任务混杂的第二条通路）。
+let cache = { at: 0, text: '', sessionId: null, pid: null }
+export function statusText(force = false, sessionId = null, pid = null) {
   const now = Date.now()
-  if (!force && now - cache.at < 5000) return cache.text
+  if (!force && now - cache.at < 5000 && cache.sessionId === sessionId && cache.pid === pid) return cache.text
   const dir = dataDir()
   const closeout = readLast(join(dir, 'closeout.jsonl'))
   const open = countOpen(join(dir, 'corrections.jsonl'))
@@ -191,9 +217,9 @@ export function statusText(force = false) {
   if (!SYSTEM_DEFINITION.includes('目标提供者')) {
     console.warn('[self-iteration] 系统定义注入缺少「目标提供者」边界，已退回只自修不问的语义，见 docs/self-iteration-goal-definition-2026-12-30.md')
   }
-  const text = [SYSTEM_DEFINITION, parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText()]
+  const text = [SYSTEM_DEFINITION, parts.length ? `【自迭代】${parts.join('；')}。闭环前不要声称本轮已完成。` : '', adaptive, tasksText({ sessionId, pid })]
     .filter(Boolean).join('')
-  cache = { at: now, text }
+  cache = { at: now, text, sessionId, pid }
   return text
 }
 
@@ -220,10 +246,10 @@ export function apply(ctx, config = {}) {
     // 间隔恢复默认 60 分钟（v4.2 曾改 10 分钟，用户要求回退）；要更短走 cfg.inspectIntervalMs，不改代码。
     const ms = Math.max(60000, Number(cfg.inspectIntervalMs ?? 60 * 60000))
     inspectTimer = setInterval(() => {
-      try {
-        const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
-        child.on('error', () => {})
-      } catch {}
+  try {
+    const child = spawn(process.execPath, [INSPECT], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: childEnvFor() })
+    child.on('error', () => {})
+  } catch {}
     }, ms)
     try { inspectTimer.unref?.() } catch {}
   }
@@ -234,7 +260,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(60000, Number(cfg.externalIntervalMs ?? 6 * 60 * 60000))
     externalTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [EXTERNAL], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
+        const child = spawn(process.execPath, [EXTERNAL], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: childEnvFor() })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -247,7 +273,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(600000, Number(cfg.ciWatchIntervalMs ?? 60 * 60000))
     ciTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [CI_WATCH], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
+        const child = spawn(process.execPath, [CI_WATCH], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: childEnvFor() })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -260,7 +286,7 @@ export function apply(ctx, config = {}) {
     const ms = Math.max(3600000, Number(cfg.weeklyIntervalMs ?? 7 * 24 * 3600000))
     weeklyTimer = setInterval(() => {
       try {
-        const child = spawn(process.execPath, [WEEKLY_REVIEW], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: CHILD_ENV })
+        const child = spawn(process.execPath, [WEEKLY_REVIEW], { cwd: cfg.workspaceDir || WORKSPACE, stdio: 'ignore', env: childEnvFor() })
         child.on('error', () => {})
       } catch {}
     }, ms)
@@ -268,7 +294,14 @@ export function apply(ctx, config = {}) {
   }
 
   if (typeof ctx?.systemPrompt?.section === 'function') {
-    ctx.systemPrompt.section({ name: SECTION, order: 5000, text: () => statusText() })
+    // 注入按会话隔离（memory-hub 同款写法 text: (context) => ...）：用 context.agent.session.id
+    // 只把本会话相关的待办带进来，避免自迭代巡检的待办插进用户正在处理的无关会话。
+    ctx.systemPrompt.section({
+      name: SECTION,
+      order: 5000,
+      // 传 pid：自动交接会在同一进程开新会话，靠 pid 把「租约内交接」的隐藏窗口压到 30 秒。
+      text: (context) => statusText(false, context?.agent?.session?.id ?? null, process.pid),
+    })
   }
 
   if (typeof ctx?.on !== 'function') return
@@ -280,6 +313,13 @@ export function apply(ctx, config = {}) {
   } catch {}
 
   ctx.on('session/event', (session, event) => {
+    // 待办层归属：记录活跃会话（新任务按它分配），并维护已知会话集合（用于回收死会话名下的任务）。
+    try {
+      if (session?.id) {
+        lastActiveSessionId = session.id
+        knownSessions.add(session.id)
+      }
+    } catch {}
     // v4.1 轨迹级观测（工具序列/耗时/重试/失败）：供诊断与假设生成引用，不写 signals。
     try { onTraceEvent(session, event) } catch {}
     // 信号采集：每轮的类型/工具/追问/体量，全部落 signals.jsonl（学习习惯的唯一原料）。
@@ -313,6 +353,22 @@ export function apply(ctx, config = {}) {
       if (!skip) recordEvent(session, event, { text, toolName, chars, failed, reason: event?.data?.reason })
     } catch {}
     if (!event || event.type !== 'turn/end') return
+    // 待办层：会话在结束自己这一轮（用户任务做完）时认领无主任务，
+    // 而不是在任务中途把别人的待办塞进来——这就是「每个会话只认领属于自己的任务」。
+    try {
+      if (session?.id) {
+        const rec = releaseStale() // 先把死会话名下的任务退回无主池
+        // 无主池现况（认领前的快照）：写日志用，别让读数依赖巧合。
+        const pool = latestTasks().filter((t) => !t.assignee && (t.status === 'pending' || t.status === 'running')).length
+        const claimedIds = claimInbox({ sessionId: session.id, pid: process.pid, limit: 1 })
+        // 无论认领到没有都写一行（2027-01-02 修复）：条件是 `claimedIds.length || rec` 时，
+        // 池空 → 不写 → watchdog 里只有 boot 行，无法区分「调用过、返回 []」与「压根没调用」。
+        appendFileSync(join(dir, 'watchdog.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: 'assign', sessionId: session.id, claimed: claimedIds, released: rec, pool }) + '\n', 'utf8')
+      }
+    } catch (err) {
+      // 静默 catch {} 同样吞掉「认领抛错」这一类真相：异常也必须留痕，否则坏代码表现为「安静地没认领」。
+      try { appendFileSync(join(dir, 'watchdog.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: 'assign-error', sessionId: session?.id ?? null, error: String((err && err.message) || err).slice(0, 200) }) + '\n', 'utf8') } catch {}
+    }
     const cwd = cfg.workspaceDir || process.env.DSH_SELF_ITERATION_WORKSPACE || WORKSPACE
     // 效果层：记录本轮命中的策略规则，供后续 1–3 轮同类纠正是否下降的统计使用。
     try {
@@ -330,7 +386,7 @@ export function apply(ctx, config = {}) {
       // 「输出不可解析」这句废话，根因无从查起（2026-12-31 多次误判为「被打断」后改）。
       stdio: ['ignore', 'pipe', 'pipe'],
       // electron 宿主必须显式以 node 模式起子进程，否则起来的是 GUI 实例（stdout 空）。
-      env: CHILD_ENV,
+      env: childEnvFor(),
     })
     let out = ''
     let errOut = ''
@@ -391,7 +447,7 @@ export function apply(ctx, config = {}) {
       try { appendFileSync(join(dir, 'closeout.jsonl'), JSON.stringify(rec) + '\n') } catch {}
       // 记录先写；效果评估与自愈放在记录之后，自愈用独立子进程跑，不阻塞宿主事件循环。
       try { evaluateEffects() } catch {}
-      try { spawn(process.execPath, [SELF_HEAL, '--json'], { cwd, stdio: 'ignore', env: CHILD_ENV }).on('error', () => {}) } catch {}
+      try { spawn(process.execPath, [SELF_HEAL, '--json'], { cwd, stdio: 'ignore', env: childEnvFor() }).on('error', () => {}) } catch {}
       cache.at = 0 // 让下一轮注入立即反映新状态
       if (rec.failed || rec.correctionsOpen > 0) {
         try {
