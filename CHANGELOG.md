@@ -1,3 +1,8 @@
+## 0.4.3 — 2027-01-02
+
+- 新增跨插件门限一致性测试：自迭代 domains/hub/hub-limits.mjs 与记忆中枢 hub-health-limits.js 的 injectedCount/indexBytes/highSimilar 必须相等，单侧改动即失败（记忆中枢仓库缺席时静默跳过）。
+- 修正陈旧壳：工作区 	ools/hub-baseline-check.mjs 原先 import 自迭代已迁出的模块，实际 MODULE_NOT_FOUND；改为转发记忆中枢自己的 	ools/hub-baseline.mjs。
+
 ## 0.4.2 — 2027-01-02
 
 - closeout 的常驻注入自检加内容断言：除【系统定义】【助手自身】外，还要求注入里出现【全权边界】，防止定义段被改写后规则悄悄消失（整段删除原本已能报出）。
